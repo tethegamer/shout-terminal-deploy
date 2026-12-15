@@ -553,3 +553,12 @@ table.mini td{padding:4px 6px;border-top:1px solid var(--line2)}
 .launched-empty{grid-column:1/-1;margin-bottom:18px}
 .coin-card .mc .five{font-size:11px;margin-left:2px}
 @media (max-width:760px){.rules,.extras{grid-template-columns:1fr;padding-left:14px;padding-right:14px}}
+/* ---- r5 ---- */
+.split.three{display:flex;gap:0}
+.split.three i:nth-child(1){background:#c9c6ba}.split.three i:nth-child(2){background:#f97316}.split.three i:nth-child(3){background:#3fbf7c}
+.nl{margin-top:10px;font-size:12px;line-height:1.45;color:#6b4e12;background:#fff9ea;border:1px dashed #e4c98d;border-radius:10px;padding:7px 10px}
+.nl.wide{margin:0 20px 12px}
+.unavail{font-size:12.5px;color:var(--ink2);background:#f6f5f0;border-radius:10px;padding:10px 12px;margin-top:6px}
+.unavail b{display:block}
+.fine.pad{padding:0 20px 12px;margin:0}
+@media (max-width:760px){.nl.wide{margin:0 14px 12px}.fine.pad{padding:0 14px 12px}}

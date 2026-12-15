@@ -216,14 +216,32 @@ def merge(found, source_ok, err=None):
             FEED.version += 1
             FEED.cond.notify_all()
 
-def poll_new(backfill_pages=1):
+def _iso_ts(s):
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return None
+
+def poll_new(backfill_pages=1, catch_up=False):
+    """catch_up: page back until we reach the last callout the engine counted (after a restart or sleep)."""
     found, tok = [], None
-    for i in range(backfill_pages):
+    target = ENGINE.last_seen if catch_up else None
+    pages = 40 if target else backfill_pages
+    reached = target is None
+    for i in range(pages):
         q = "/home-feed/new?limit=50" + ("&pageToken=" + urllib.parse.quote(tok) if tok else "")
         items, tok = fetch_feed(q)
         found += items
+        oldest = min((t for t in (_iso_ts(x.get("called_at")) for x in items) if t), default=None)
+        if target and oldest is not None and oldest <= target:
+            reached = True
+            break
         if not tok:
             break
+    if target and not reached:
+        oldest = min((t for t in (_iso_ts(x.get("called_at")) for x in found) if t), default=time.time())
+        ENGINE.note_gap(target, oldest)
     merge(found, True)
 
 def poll_ranked():
@@ -249,7 +267,7 @@ def poller():
         active = time.time() - _last_demand[0] < 600 or first
         if True:
             try:
-                poll_new(4 if first else 1)
+                poll_new(4 if first else 1, catch_up=first)
                 fails = 0
                 if time.time() - last_ranked > 60:
                     try:
@@ -472,12 +490,31 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' 
        "font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; "
        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
 
+_ip_hits = {}
+_ip_lock = threading.Lock()
+
+def ip_allow(ip, kind, per_min=20):
+    now = time.time(); key = (ip, kind)
+    with _ip_lock:
+        if len(_ip_hits) > 5000:
+            _ip_hits.clear()
+        hits = [t for t in _ip_hits.get(key, []) if now - t < 60]
+        if len(hits) >= per_min:
+            _ip_hits[key] = hits
+            return False
+        hits.append(now); _ip_hits[key] = hits
+        return True
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "shout"
 
     def log_message(self, fmt, *a):
         if os.environ.get("LOG_REQUESTS"): super().log_message(fmt, *a)
+
+    def client_ip(self):
+        xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        return xff or self.client_address[0]
 
     def end_headers(self):
         self.send_header("Content-Security-Policy", CSP)
@@ -586,18 +623,28 @@ class H(BaseHTTPRequestHandler):
                 mint = ENGINE.root
             d = ENGINE.coin(mint); d["launched"] = bool(ENGINE.root and mint == ENGINE.root)
             return self.send_json(200, d)
-        m = re.match(r"^/api/engine/holders/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
+        m = re.match(r"^/api/engine/(holders|quote)/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
         if m:
-            return self.send_json(200, eng.holder_snapshot(m.group(1)))
-        m = re.match(r"^/api/engine/quote/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
-        if m:
-            return self.send_json(200, eng.buyback_quote(m.group(1), 0.1), cache="public, max-age=30")
+            kind, mint = m.group(1), m.group(2)
+            if not ip_allow(self.client_ip(), kind):
+                return self.send_json(429, {"error": "rate_limited"})
+            if mint != ENGINE.root and mint not in ENGINE.coins:
+                return self.send_json(404, {"error": "not_tracked"})
+            if kind == "holders":
+                return self.send_json(200, eng.holder_snapshot(mint), cache="public, max-age=120")
+            return self.send_json(200, eng.buyback_quote(mint, 0.1), cache="public, max-age=30")
         if path == "/api/events":
             return self.events(clamp_int(q.get("v"), -1, -1, 10**9))
         m = re.match(r"^/api/coin/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
         if m:
-            info = coin_info(m.group(1))
-            return self.send_json(404 if info.get("error") == "not_found" else 200, info)
+            mint = m.group(1)
+            info = coin_info(mint)
+            if info.get("error"):
+                li = next((x for x in sorted(FEED.items.values(), key=lambda x: x.get("called_at") or "", reverse=True) if x.get("mint") == mint), None)
+                fb = {"symbol": li.get("symbol"), "name": li.get("name"), "image": li.get("image"), "mcap": li.get("mcap_now")} if li else {}
+                code = 404 if info.get("error") == "not_found" else 503
+                return self.send_json(code, dict(info, fallback=fb))
+            return self.send_json(200, info)
         m = re.match(r"^/api/ohlcv/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
         if m:
             tf = q.get("tf", "1m")

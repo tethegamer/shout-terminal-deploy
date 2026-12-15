@@ -153,11 +153,12 @@ const DEMO_DEFS = [
   { id: 'demo-mfrog', name: 'Megaphone Frog', symbol: 'MFROG', calls: 2, mcap: 3100, change: 4.7, age: 0.1, rewardPerCycle: 3.6e6 },
 ];
 const SUPPLY = 1e9;
-let RULES = { calls_per_cycle: 5, buyback_share: 0.5, holder_share: 0.5, min_holder_tokens: 100000, min_payout_sol: 0.001 };
+let RULES = { calls_per_cycle: 5, creator_share: 0.10, buyback_share: 0.45, holder_share: 0.45, min_holder_tokens: 100000, min_payout_sol: 0.001 };
 const pctS = x => Math.round(x * 100) + '%';
 const ENG_SUM = new Map();
 const whenShort = s => s ? new Date(s * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
-function splitBar() { return '<div class="split two" role="img" aria-label="' + pctS(RULES.buyback_share) + ' buy and burn, ' + pctS(RULES.holder_share) + ' to holders in SOL"><i style="flex:' + RULES.buyback_share + '"></i><i style="flex:' + RULES.holder_share + '"></i></div><div class="split-lab"><span>🔥 ' + pctS(RULES.buyback_share) + ' buy &amp; burn</span><span>◎ ' + pctS(RULES.holder_share) + ' to holders in SOL</span></div>'; }
+function splitBar() { return '<div class="split three" role="img" aria-label="Fee split: ' + pctS(RULES.creator_share) + ' creator, ' + pctS(RULES.buyback_share) + ' buy and burn, ' + pctS(RULES.holder_share) + ' to holders in SOL"><i style="flex:' + RULES.creator_share + '"></i><i style="flex:' + RULES.buyback_share + '"></i><i style="flex:' + RULES.holder_share + '"></i></div><div class="split-lab"><span>' + pctS(RULES.creator_share) + ' creator</span><span>🔥 ' + pctS(RULES.buyback_share) + ' buy &amp; burn</span><span>◎ ' + pctS(RULES.holder_share) + ' to holders in SOL</span></div>'; }
+function defaultsNote() { return 'Defaults, not yet confirmed by the owner: holders need at least ' + compact(RULES.min_holder_tokens, 0) + ' tokens at the snapshot, payouts under ' + RULES.min_payout_sol + ' SOL roll into the next cycle, and callers aren’t paid. Pool, bonding curve, burn and project wallets are excluded.'; }
 const Demo = { coins: new Map(), listeners: new Set() };
 function demoInit() {
   const now = Date.now();
@@ -407,15 +408,24 @@ let audioCtx = null;
 function beep() { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); const t = audioCtx.currentTime; const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.type = 'triangle'; o.frequency.setValueAtTime(880, t); o.frequency.exponentialRampToValueAtTime(1320, t + 0.08); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25); o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + 0.26); } catch {} }
 
 // ------------------------------------------------------------------ shared rows
+function linkParts(t) {
+  t = String(t).replace(/@\[([^\]]{1,40})\]\([0-9a-f-]{8,40}\)/gi, '@$1');
+  const out = []; const re = /https?:\/\/[^\s<>"'\u0060\u201c\u201d]+/g; let last = 0, m;
+  while ((m = re.exec(t))) {
+    let url = m[0], tail = '';
+    for (;;) { const ch = url.slice(-1); if (/[.,;:!?'"\]>\u2019\u201d]/.test(ch) || (ch === ')' && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length)) { tail = ch + tail; url = url.slice(0, -1); } else break; }
+    out.push({ text: t.slice(last, m.index) }); out.push({ url }); if (tail) out.push({ text: tail }); last = m.index + m[0].length;
+  }
+  out.push({ text: t.slice(last) }); return out;
+}
+function linkLabel(u) { try { const x = new URL(u); let p = x.pathname; try { p = decodeURI(p); } catch {} return x.hostname.replace(/^www\./, '') + (p.length > 1 ? p.slice(0, 18) + (p.length > 18 ? '…' : '') : ''); } catch { return u.slice(0, 30); } }
 function thesisHtml(t) {
   if (!t) return '<span style="color:var(--faint)">No thesis</span>';
-  t = String(t).replace(/@\[([^\]]{1,40})\]\([0-9a-f-]{8,40}\)/gi, '@$1');
-  return esc(t).replace(/https?:\/\/[^\s<]+/g, m => { const u = safeUrl(m.replace(/&amp;/g, '&')); if (!u) return m; let host = ''; try { const x = new URL(u); host = x.hostname.replace(/^www\./, '') + (x.pathname.length > 1 ? x.pathname.slice(0, 18) + (x.pathname.length > 18 ? '…' : '') : ''); } catch {} return '<a href="' + esc(u) + '" target="_blank" rel="noopener nofollow">' + esc(host) + '</a>'; });
+  return linkParts(t).map(p => { if (p.text != null) return esc(p.text); const u = safeUrl(p.url); return u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener nofollow">' + esc(linkLabel(u)) + '</a>' : esc(p.url); }).join('');
 }
 function thesisText(t) {
   if (!t) return '<span style="color:var(--faint)">No thesis</span>';
-  t = String(t).replace(/@\[([^\]]{1,40})\]\([0-9a-f-]{8,40}\)/gi, '@$1').replace(/https?:\/\/[^\s<]+/g, m => { try { const x = new URL(m); return x.hostname.replace(/^www\./, '') + (x.pathname.length > 1 ? x.pathname.slice(0, 18) + (x.pathname.length > 18 ? '…' : '') : ''); } catch { return ''; } });
-  return esc(t);
+  return linkParts(t).map(p => esc(p.text != null ? p.text : linkLabel(p.url))).join('');
 }
 function coinMini(x) {
   const img = imgUrl(x.image);
@@ -491,19 +501,22 @@ class CoinView {
     else ca = '<span>' + esc(c.name) + ' · ' + esc(c.pair) + ' pair</span>';
     const pf = real ? venueUrl(c) : (c.root && CA ? 'https://pump.fun/coin/' + CA : '');
     const pfName = real ? venueName(c) : 'pump.fun';
-    const e = this.eng; const k = e ? e.progress : 0; const cnt = e ? e.count : 0; const nCyc = e ? e.cycles.length : 0;
-    const notLaunched = !real && !(e && e.launched);
+    const e = this.eng; const k = e ? e.progress : 0; const cnt = e ? e.count : 0;
+    const notLaunched = !real && !(e && e.launched); const down = !e && this.engErr;
     let segs = ''; for (let i = 0; i < 5; i++) segs += '<i class="' + (i < k ? 'on' + (flag === 'new' && i === k - 1 ? ' new' : '') : '') + '"></i>';
-    const prog = '<h3>Next buy &amp; burn <button type="button" data-open="how" title="How cycles work" aria-label="How cycles work">' + I.info + '</button><span class="count">' + (e ? k : '–') + '<small>/5</small></span></h3><div class="segs">' + segs + '</div>' +
-      '<div class="meta"><span>' + (notLaunched ? '<b>Starts when ' + esc(TICK) + ' launches</b>' : '<b>' + (5 - k) + ' more ' + (5 - k === 1 ? 'callout' : 'callouts') + '</b>') + '</span><span class="mono">Cycle #' + (Math.floor(cnt / 5) + 1) + '</span></div>' +
-      '<div class="dry"><span class="tag demo">Dry run</span> ' + (real ? 'Counting real pump.fun callouts. Nothing is bought, burned or sent.' : 'No transactions until ' + esc(TICK) + ' launches with funded wallets.') + '</div>';
+    const note = real ? '<div class="nl"><b>Not launched on ' + esc(NAME) + '.</b> This is a pump.fun coin ' + esc(NAME) + ' tracks in preview to show when a cycle would trigger. No buy, burn or payout happens for it.</div>'
+      : '<div class="dry"><span class="tag demo">Dry run</span> No transactions until ' + esc(TICK) + ' launches with funded wallets.</div>';
+    const prog = down ? '<h3>Next buy &amp; burn</h3><div class="unavail"><b>Cycle engine unavailable</b> Can’t load callout counts right now. Retrying…</div>' + note
+      : '<h3>' + (real ? 'Callouts toward a cycle <span class="tag demo">preview</span>' : 'Next buy &amp; burn') + ' <button type="button" data-open="how" title="How cycles work" aria-label="How cycles work">' + I.info + '</button><span class="count">' + (e ? k : '–') + '<small>/5</small></span></h3><div class="segs">' + segs + '</div>' +
+      '<div class="meta"><span>' + (!e ? 'Loading…' : notLaunched ? '<b>Starts when ' + esc(TICK) + ' launches</b>' : '<b>' + (5 - k) + ' more ' + (5 - k === 1 ? 'callout' : 'callouts') + '</b>') + '</span><span class="mono">' + (e ? (real ? 'Preview cycle #' : 'Cycle #') + (Math.floor(cnt / 5) + 1) : '') + '</span></div>' + note;
     const since = e ? (notLaunched ? 'starts at launch' : 'since ' + whenShort(e.tracking_since)) : '…';
+    const na = v => down ? '—' : v;
     h.innerHTML = '<div class="tok">' + heroArt(c) + '<div style="min-width:0"><h1>' + esc(sym || '…') + '<span class="wave">' + '<i></i>'.repeat(7) + '</span></h1>' +
       '<div class="sub">' + ca + '</div>' + (pf ? '<a class="pill-link" href="' + esc(pf) + '" target="_blank" rel="noopener">' + (pfName === 'pump.fun' ? '💊 ' : '📈 ') + pfName + ' ' + I.ext + '</a>' : '<span class="pill-link off" title="Available after launch">💊 pump.fun</span>') + (c.demo ? ' <span class="tag demo">Preview</span>' : '') + '</div></div>' +
       '<div class="sep"></div><div class="progress">' + prog + '</div><div class="sep sep2"></div>' +
-      '<div class="totals"><div><div class="lab"><span class="ic">📣</span>Callouts counted</div><strong>' + cnt + '</strong><small>' + since + '</small></div>' +
-      '<div><div class="lab"><span class="ic">🔥</span>Bought &amp; burned</div><strong>0</strong><small>' + (nCyc ? nCyc + ' dry-run cycle' + (nCyc > 1 ? 's' : '') + ', none executed' : 'nothing burned yet') + '</small></div>' +
-      '<div><div class="lab"><span class="ic">◎</span>Paid to holders</div><strong>0 SOL</strong><small>no SOL sent yet</small></div></div>';
+      '<div class="totals"><div><div class="lab"><span class="ic">📣</span>Callouts counted</div><strong>' + (down ? '—' : e ? cnt : '…') + '</strong><small>' + (down ? 'engine unavailable' : since) + '</small></div>' +
+      '<div><div class="lab"><span class="ic">🔥</span>Bought &amp; burned</div><strong>' + (real ? '—' : na('0')) + '</strong><small>' + (real ? 'not a ' + esc(NAME) + ' launch' : 'nothing burned yet') + '</small></div>' +
+      '<div><div class="lab"><span class="ic">◎</span>Paid to holders</div><strong>' + (real ? '—' : na('0 SOL')) + '</strong><small>' + (real ? 'not a ' + esc(NAME) + ' launch' : 'no SOL sent yet') + '</small></div></div>';
   }
   // ---- chart
   renderChartShell() {
@@ -573,9 +586,12 @@ class CoinView {
         c.loadErr = e.status === 404 ? 'DexScreener has no pair for this mint yet.' : 'Market data unavailable (' + e.message + ').';
         let li = Live.items.find(x => x.mint === c.mint);
         if (e.status === 404 && !li) { await new Promise(r => setTimeout(r, 1800)); li = Live.items.find(x => x.mint === c.mint); }
-        if (e.status === 404 && !li && !c.symbol) { this.destroy(); notFound(this.el, 'Coin not found', 'No market or callouts exist for <span class="mono">' + esc(short(c.mint, 6)) + '</span>. Check the mint address.'); return; }
-        document.title = (c.symbol ? '$' + c.symbol : short(c.mint, 4)) + ' · ' + NAME;
+        if (e.status === 404 && !li && !c.symbol && !fb.symbol) { this.destroy(); notFound(this.el, 'Coin not found', 'No market or callouts exist for <span class="mono">' + esc(short(c.mint, 6)) + '</span>. Check the mint address.'); return; }
+        document.title = (c.symbol ? '$' + c.symbol : c.name || short(c.mint, 4)) + ' · ' + NAME;
+        const fb = (e.body && e.body.fallback) || {};
         if (li) { c.symbol = c.symbol || li.symbol; c.name = c.name || li.name; c.image = c.image || li.image; c.mcap = li.mcap_now; }
+        c.symbol = c.symbol || fb.symbol || ''; c.name = c.name || fb.name || ''; c.image = c.image || fb.image || null; if (!c.mcap && fb.mcap) c.mcap = fb.mcap;
+        const tb = $('#feedCard [data-tab=coin]', this.el); if (tb && c.symbol) tb.innerHTML = '$' + esc(c.symbol) + ' calls <span class="tag live">live</span>';
         if (/pump$/.test(c.mint)) c.supply = c.supply || 1e9;
         if (c.mcap && c.supply) c.price = c.mcap / c.supply;
         this.renderHero(); this.updateHead(); this.loadChart();
@@ -664,39 +680,42 @@ class CoinView {
   // ---- cycles
   async loadEng() {
     const c = this.c;
-    try { const e = await api('engine/coin/' + (c.demo ? 'root' : c.mint)); const prev = this.eng; this.eng = e;
+    try { const e = await api('engine/coin/' + (c.demo ? 'root' : c.mint)); const prev = this.eng; this.eng = e; this.engErr = false;
       const changed = !prev || prev.count !== e.count || prev.cycles.length !== e.cycles.length;
       if (changed) { this.renderHero(prev && e.count > prev.count ? 'new' : null); this.renderCycles(prev && e.cycles.length > prev.cycles.length); }
       if (!this._extras) { this._extras = true; this.loadExtras(); }
-    } catch (err) { if (!this.eng) { const el = $('#cycles', this.el); if (el && !el.innerHTML) el.innerHTML = '<div class="empty"><b>Cycle engine unavailable</b>Retrying…</div>'; } }
+    } catch (err) { this.engErr = true; if (!this.eng) { this.renderHero(); const el = $('#cycles', this.el); if (el && !el.innerHTML) el.innerHTML = '<div class="empty"><b>Cycle engine unavailable</b>Retrying…</div>'; } }
   }
   async loadExtras() {
     const c = this.c; const box = () => $('#cycExtras', this.el);
     if (c.demo) { this._ex = '<div class="ex"><h4>◎ Holder SOL payouts</h4><p>The holder snapshot starts when ' + esc(TICK) + ' launches. Until then there are no balances to pay, so no amounts are shown.</p></div>'; if (box()) box().innerHTML = this._ex; return; }
     const [h, q] = await Promise.all([api('engine/holders/' + c.mint).catch(() => null), isPumpCoin(c) ? api('engine/quote/' + c.mint).catch(() => null) : Promise.resolve(null)]);
     let html = '<div class="ex"><h4>🔥 Buyback preview</h4>';
-    if (q && q.ok && q.out_raw) html += '<p>Right now <b>' + q.sol + ' SOL</b> of buyback would buy about <b>' + compact(Number(q.out_raw) / 1e6) + ' $' + esc(c.symbol || '') + '</b>, and all of it would be burned. <span class="src">Jupiter quote · read-only · price impact ' + q.price_impact_pct.toFixed(2) + '% · ' + esc((q.route || []).join(' → ')) + '</span></p>';
+    if (q && q.ok && q.out_raw) html += '<p>Right now <b>' + q.sol + ' SOL</b> of buyback would buy about <b>' + compact(Number(q.out_raw) / 1e6) + ' ' + esc(c.symbol ? '$' + c.symbol : (c.name || short(c.mint) + ' tokens')) + '</b>, and all of it would be burned if this coin ran the cycle. <span class="src">Jupiter quote · read-only · price impact ' + q.price_impact_pct.toFixed(2) + '% · ' + esc((q.route || []).join(' → ')) + '</span></p>';
     else html += '<p>No live quote available for this coin right now.</p>';
     html += '</div><div class="ex"><h4>◎ Holder SOL payout preview</h4>';
     if (h && h.available) html += '<p>' + h.eligible + ' of ' + h.holders + ' holders would be eligible. Share of each 1 SOL paid out:</p><table class="mini"><tbody>' + h.per_sol.slice(0, 10).map(r => '<tr><td class="mono">' + esc(short(r.owner, 4)) + '</td><td>' + (r.share * 100).toFixed(2) + '%</td><td class="mono">' + (r.lamports_per_sol / 1e9).toFixed(4) + ' SOL</td></tr>').join('') + '</tbody></table>';
     else html += '<p>' + esc((h && h.reason) || 'Holder data unavailable.') + ' No payout amounts are shown.</p>';
-    html += '<p class="src">Eligible: at least ' + compact(RULES.min_holder_tokens, 0) + ' tokens at the snapshot. Pool, bonding curve, burn and project wallets are excluded. Shares under ' + RULES.min_payout_sol + ' SOL roll into the next cycle.</p></div>';
+    html += '<p class="src">' + defaultsNote() + '</p></div>';
     this._ex = html; if (box()) box().innerHTML = html;
   }
   renderCycles(flash) {
     const c = this.c, el = $('#cycles', this.el); if (!el) return; const e = this.eng; const sym = c.symbol ? '$' + c.symbol : 'the coin';
     const cyc = e ? e.cycles : [];
-    const head = '<div class="cycles-head"><h2>' + I.box + 'Cycle history</h2><span class="count-badge">' + cyc.length + '</span><span class="tag demo">Dry run</span>' +
+    const real = !c.demo;
+    const head = '<div class="cycles-head"><h2>' + I.box + (real ? 'Preview cycles' : 'Cycle history') + '</h2><span class="count-badge">' + cyc.length + '</span><span class="tag demo">' + (real ? 'Not a ' + esc(NAME) + ' launch' : 'Dry run') + '</span>' +
       '<div class="wallets"><span>Buyback &amp; burn wallet<span class="addr-chip">set at launch</span></span><span>SOL payout wallet<span class="addr-chip">set at launch</span></span></div></div>';
-    const rules = '<div class="rules"><div><b>🔥 ' + pctS(RULES.buyback_share) + ' buy &amp; burn</b><span>At every 5th callout, this share of the claimed creator fees buys ' + esc(sym) + ' on the market. Every token bought is burned.</span></div>' +
-      '<div><b>◎ ' + pctS(RULES.holder_share) + ' to holders in SOL</b><span>The rest is paid in SOL, pro-rata to holders at the snapshot. Nobody is paid in the token, and callers aren’t paid.</span></div></div>';
+    const rules = (real ? '<div class="nl wide"><b>Not launched on ' + esc(NAME) + '.</b> These rows show when a cycle <i>would</i> have triggered if this coin had launched here. Nothing was claimed, bought, burned or paid.</div>' : '') +
+      '<div class="rules"><div><b>🔥 ' + pctS(RULES.buyback_share) + ' buy &amp; burn</b><span>When live, every 5th callout will use this share of the claimed creator fees to buy ' + esc(sym) + ' on the market, and every token bought will be burned.</span></div>' +
+      '<div><b>◎ ' + pctS(RULES.holder_share) + ' to holders in SOL</b><span>When live, this share will be paid in SOL, pro-rata to holders at the snapshot. Nobody will be paid in the token. ' + pctS(RULES.creator_share) + ' goes to the creator.</span></div></div>' +
+      '<p class="fine pad">' + defaultsNote() + '</p>';
     let body;
-    if (!e) body = '<div class="empty">Loading cycles…</div>';
-    else if (!cyc.length) body = '<div class="empty"><b>No cycles yet</b>' + (c.demo && !e.launched ? 'Cycles start once ' + esc(TICK) + ' launches. Every 5th callout will trigger a buy &amp; burn and a SOL payout to holders.' : 'A dry-run cycle is recorded at every 5th callout counted ' + (e.tracking_since ? 'since ' + whenShort(e.tracking_since) : '') + '. ' + (5 - e.progress) + ' to go.') + '</div>';
+    if (!e) body = this.engErr ? '<div class="empty"><b>Cycle engine unavailable</b>Can’t load cycles right now. Retrying…</div>' : '<div class="empty">Loading cycles…</div>';
+    else if (!cyc.length) body = '<div class="empty"><b>No cycles yet</b>' + (c.demo && !e.launched ? 'Cycles start once ' + esc(TICK) + ' launches. Every 5th callout will trigger a buy &amp; burn and a SOL payout to holders.' : (real ? 'A preview row is recorded at every 5th callout counted ' : 'A dry-run cycle is recorded at every 5th callout counted ') + (e.tracking_since ? 'since ' + whenShort(e.tracking_since) : '') + '. ' + (5 - e.progress) + ' to go.') + '</div>';
     else {
       const show = this.cycShow || 10; const rows = cyc.slice(0, show);
-      body = '<div class="table-scroll"><table class="tbl stack"><thead><tr><th>Cycle</th><th>Callouts</th><th>Triggered</th><th>Buy &amp; burn</th><th>Holders (SOL)</th><th class="rc">Status</th></tr></thead><tbody>' +
-        rows.map((x, i) => '<tr class="' + (flash && i === 0 ? 'flash' : '') + '"><td data-l="Cycle"><b>#' + x.n + '</b></td><td data-l="Callouts" class="num">#' + x.range[0] + '–' + x.range[1] + '</td><td data-l="Triggered" title="' + esc(new Date(x.at * 1000).toLocaleString()) + '">' + ago(x.at * 1000) + '</td><td data-l="Buy &amp; burn" class="num">planned · ' + pctS(RULES.buyback_share) + ' of fees</td><td data-l="Holders (SOL)" class="num">planned · ' + pctS(RULES.holder_share) + ' of fees</td><td class="rc" data-l="Status"><span class="tag demo" title="Dry run: no transaction was built, signed or sent">dry run · no tx</span></td></tr>').join('') +
+      body = '<div class="table-scroll"><table class="tbl stack"><thead><tr><th>Cycle</th><th>Callouts</th><th>Recorded</th><th>Buy &amp; burn</th><th>Holders (SOL)</th><th class="rc">Status</th></tr></thead><tbody>' +
+        rows.map((x, i) => '<tr class="' + (flash && i === 0 ? 'flash' : '') + '"><td data-l="Cycle"><b>#' + x.n + '</b></td><td data-l="Callouts" class="num">#' + x.range[0] + '–' + x.range[1] + '</td><td data-l="Recorded" title="' + esc(new Date(x.at * 1000).toLocaleString()) + '">' + ago(x.at * 1000) + '</td><td data-l="Buy &amp; burn" class="num">' + pctS(RULES.buyback_share) + ' of fees · not executed</td><td data-l="Holders (SOL)" class="num">' + pctS(RULES.holder_share) + ' of fees · not paid</td><td class="rc" data-l="Status"><span class="tag demo" title="Dry run: no transaction was built, signed or sent">dry run · no tx</span></td></tr>').join('') +
         '</tbody></table></div>' + (cyc.length > show ? '<div class="more-row"><button class="btn ghost sm" id="cycMore">Show more (' + (cyc.length - show) + ')</button></div>' : '');
     }
     el.innerHTML = head + rules + body + '<div class="extras" id="cycExtras">' + (this._ex || '') + '</div>';
@@ -720,7 +739,7 @@ function demoCard(c) {
     '<div class="mc">' + usd(c.mcap) + ' ' + chgHtml(c.change) + '</div>' + sparkSvg(c.spark, c.change >= 0) +
     '<div class="bottom"><div><span>📣 Calls</span><strong>' + c.calls.toLocaleString() + '</strong></div><div><span>🎁 Distributed</span><strong>' + compact(c.distributed) + '</strong></div><div><span>🔥 Burned</span><strong>' + compact(c.burned) + '</strong></div><b class="five" title="Callouts toward next cycle">' + (c.calls % 5) + '/5</b></div></a>';
 }
-function engPill(m) { const v = ENG_SUM.get(m); return v ? ' <span class="five" title="Dry-run count toward the next buy &amp; burn (counted by ' + esc(NAME) + ' since tracking started). Nothing executes for coins not launched here.">' + v.progress + '/5</span>' : ''; }
+function engPill(m) { const v = ENG_SUM.get(m); return v ? ' <span class="five" title="Preview: callouts counted by ' + esc(NAME) + ' since tracking started, toward a cycle. Not a ' + esc(NAME) + ' launch, so nothing executes.">' + v.progress + '/5 preview</span>' : ''; }
 function liveCard(c) {
   const img = imgUrl(c.image);
   const callers = [...new Map(c.calls.map(x => [x.caller, x])).values()].slice(0, 5);
@@ -728,7 +747,7 @@ function liveCard(c) {
     '<div style="min-width:0"><h3>$' + esc((c.symbol || '?').slice(0, 16)) + ' <span class="tag live">live</span></h3><div class="nm">' + esc(c.name || '') + ' · ' + esc(short(c.mint)) + '</div></div><span class="arrow">' + I.ext + '</span></div>' +
     '<div class="mc">' + usd(c.mcap) + engPill(c.mint) + (c.best != null ? ' <span class="chg ' + (c.best >= 1 ? 'up' : 'dn') + '">best call ' + c.best.toFixed(2) + 'x</span>' : '') + '</div>' +
     '<div class="thesis">' + thesisText(c.thesis) + '</div>' +
-    '<div class="bottom" style="grid-template-columns:auto 1fr auto"><div><span>📣 Calls seen</span><strong>' + c.calls.length + '</strong></div><div class="callers" style="justify-self:center">' + callers.map(x => avatar(x.caller, x.avatar)).join('') + '</div><div style="text-align:right"><span style="justify-content:flex-end">Last call</span><strong style="font-size:12.5px">' + ago(c.last) + '</strong></div></div></a>';
+    '<div class="bottom" style="grid-template-columns:auto 1fr auto"><div><span>📣 ' + (ENG_SUM.get(c.mint) ? 'Calls counted' : 'Calls in feed') + '</span><strong>' + (ENG_SUM.get(c.mint) ? ENG_SUM.get(c.mint).count : c.calls.length) + '</strong></div><div class="callers" style="justify-self:center">' + callers.map(x => avatar(x.caller, x.avatar)).join('') + '</div><div style="text-align:right"><span style="justify-content:flex-end">Last call</span><strong style="font-size:12.5px">' + ago(c.last) + '</strong></div></div></a>';
 }
 class CoinsView {
   constructor(el) {
@@ -754,7 +773,7 @@ class CoinsView {
   drawLive() {
     const g = $('#gLive', this.el); if (!g) return;
     let list = liveCoins().filter(c => this.match(c.name, c.symbol, c.mint));
-    const ln = $('#liveNote', this.el); if (ln) ln.textContent = 'Solana coins from pump.fun’s public callouts. The x/5 pill is a dry-run count of callouts toward a buy & burn; these coins aren’t launched here, so nothing executes.';
+    const ln = $('#liveNote', this.el); if (ln) ln.textContent = 'pump.fun coins, not launched on ' + NAME + '. “Calls counted” and the x/5 preview pill use the same engine count since tracking started; nothing executes for these coins.';
     const cy = m => (ENG_SUM.get(m) || {}).cycles || 0;
     list.sort((a, b) => this.sort === 'Newest' ? b.last - a.last : this.sort === 'Most cycles' ? (cy(b.mint) - cy(a.mint)) || (b.calls.length - a.calls.length) : (b.calls.length - a.calls.length) || (b.last - a.last));
     this.fetchSum(list.slice(0, 60).map(c => c.mint));
@@ -789,16 +808,17 @@ function openModal(title, body, onMount, { path } = {}) {
 }
 function closeModal(silent) { if (modalClose) modalClose(silent === true); }
 function howModal() {
-  openModal('How ' + esc(NAME) + ' works', '<p>Every 5th pump.fun callout for a coin triggers a cycle. The coin’s creator fees are used to <b>buy the coin back and burn it</b>, and to <b>pay holders in SOL</b>.</p>' +
+  openModal('How ' + esc(NAME) + ' will work', '<p>When ' + esc(TICK) + ' is live, every 5th pump.fun callout for a coin launched here will trigger a cycle: the coin’s creator fees will <b>buy the coin back and burn it</b>, and <b>pay holders in SOL</b>.</p>' +
+    '<div class="notice" style="margin:0 0 12px"><b>Right now this is a dry run.</b> Callouts are counted and cycles are recorded, but no fees are claimed, nothing is bought or burned, and no SOL is sent.</div>' +
     '<div class="flow"><div class="dots"><i></i><i></i><i></i><i></i><i></i></div><span class="arr">→</span><div class="out"><span>🔥 Buy &amp; burn</span><span>◎ SOL to holders</span></div></div>' +
     '<ol class="steps">' +
-    '<li><span class="n">1</span><div><b>Call it on pump.fun</b><span>Each distinct pump.fun callout for a coin launched on ' + esc(NAME) + ' counts once.</span></div></li>' +
-    '<li><span class="n">2</span><div><b>Every 5th call starts a cycle</b><span>The coin’s accrued creator fees are claimed in SOL, even if one caller made several of the five calls.</span></div></li>' +
-    '<li><span class="n">3</span><div><b>Buy &amp; burn</b><span>' + pctS(RULES.buyback_share) + ' of the fees buys the coin on the market. Every token bought is burned, so supply only goes down.</span></div></li>' +
-    '<li><span class="n">4</span><div><b>Holders get SOL</b><span>' + pctS(RULES.holder_share) + ' is paid in SOL, pro-rata to holders at the snapshot. Nobody gets free tokens, so the rewards don’t add sell pressure. Callers aren’t paid; they drive the cycles.</span></div></li>' +
-    '<li><span class="n">5</span><div><b>Everything pairs with ' + esc(TICK) + '</b><span>Every coin launched here pairs with ' + esc(TICK) + ' and runs the same five-callout cycle.</span></div></li></ol>' +
-    '<div><b style="font-size:13px">Creator fee split per cycle</b>' + splitBar() + '<p class="fine">Holders need at least ' + compact(RULES.min_holder_tokens, 0) + ' tokens. Pool, bonding curve, burn and project wallets are excluded. Payouts under ' + RULES.min_payout_sol + ' SOL roll into the next cycle.</p></div>' +
-    '<div class="notice"><b>Status: dry run.</b> ' + esc(NAME) + ' counts real pump.fun callouts and records each cycle, but no fees are claimed, nothing is bought or burned, and no SOL is sent until ' + esc(TICK) + ' launches with funded wallets. The terminal chart is simulated.</div>',
+    '<li><span class="n">1</span><div><b>Callouts on pump.fun</b><span>Each distinct pump.fun callout for a coin launched on ' + esc(NAME) + ' will count once.</span></div></li>' +
+    '<li><span class="n">2</span><div><b>Every 5th call starts a cycle</b><span>The coin’s accrued creator fees will be claimed in SOL. ' + pctS(RULES.creator_share) + ' goes to the creator.</span></div></li>' +
+    '<li><span class="n">3</span><div><b>Buy &amp; burn</b><span>' + pctS(RULES.buyback_share) + ' of the fees will buy the coin on the market, and every token bought will be burned.</span></div></li>' +
+    '<li><span class="n">4</span><div><b>Holders get SOL</b><span>' + pctS(RULES.holder_share) + ' will be paid in SOL, pro-rata to holders at the snapshot. Nobody will get free tokens, so payouts won’t add sell pressure.</span></div></li>' +
+    '<li><span class="n">5</span><div><b>Everything pairs with ' + esc(TICK) + '</b><span>Every coin launched here pairs with ' + esc(TICK) + ' and will run the same five-callout cycle.</span></div></li></ol>' +
+    '<div><b style="font-size:13px">Creator fee split per cycle</b>' + splitBar() + '<p class="fine">' + defaultsNote() + '</p></div>' +
+    '<div class="notice"><b>Status: dry run.</b> Nothing has been bought, burned or paid. That starts only after ' + esc(TICK) + ' launches with funded wallets and live execution is approved. The terminal chart is simulated.</div>',
     null, { path: '/how-it-works' });
 }
 function launchModal() {
@@ -811,7 +831,7 @@ function launchModal() {
     '<div class="row2"><div class="field" data-f="x"><label for="fX">X profile <small>optional</small></label><input id="fX" placeholder="https://x.com/handle" autocomplete="off"><div class="err"></div></div>' +
     '<div class="field" data-f="devBuy"><label for="fDev">Dev buy <small>optional</small></label><div class="suffix"><input id="fDev" inputmode="decimal" placeholder="0.0"><i>SOL</i></div><div class="hint" id="devUsd"></div><div class="err"></div></div></div>' +
     '<div class="pair-box"><span class="lock" aria-hidden="true">🔒</span><div><b>Locked pair: ' + esc(TICK) + '</b><br>Every coin launched here pairs with ' + esc(TICK) + '. This can’t be changed.</div></div>' +
-    '<div class="fee-box"><b>Creator fee split per cycle</b>' + splitBar() + '<p>Every 5th callout, your coin’s creator fees buy it back and burn everything bought, and pay holders in SOL. No one is paid in your token.</p></div>' +
+    '<div class="fee-box"><b>Creator fee split per cycle</b>' + splitBar() + '<p>When live, every 5th callout will use your coin’s creator fees to buy it back and burn everything bought, and to pay holders in SOL. No one will be paid in your token.</p><p class="fine">' + defaultsNote() + '</p></div>' +
     '<div class="fund-box"><b>Fund your creator wallet</b><p>When launch opens, the creator wallet needs SOL for your dev buy plus roughly 0.02–0.03 SOL for pump.fun and network fees. Keep a little extra for transaction fees. You’ll sign in your own wallet; ' + esc(NAME) + ' never holds your keys.</p><p class="now">Right now launch is not live: nothing is signed, sent on-chain or charged.</p></div>' +
     '<div id="lfWallet" class="hint" style="margin:-4px 0 12px;font-size:12px;color:var(--mute)"></div>' +
     '<button class="btn mint wide" type="submit" id="lfGo">Prepare launch</button><div id="lfOut"></div></form>';
@@ -864,7 +884,7 @@ function launchModal() {
       try {
         const j = await api('launch/prepare', { method: 'POST', body: JSON.stringify(d) });
         const p = j.prepared;
-        $('#lfOut', bg).innerHTML = '<div class="result" style="margin-top:14px"><h4>' + I.check + ' Ready, not submitted</h4><div style="font-size:12.5px;color:var(--ink2)">' + esc(j.message) + '</div><dl><dt>Coin</dt><dd>' + esc(p.name) + ' ($' + esc(p.ticker) + ')</dd><dt>Pair</dt><dd>' + esc(p.pairWith) + '</dd><dt>Image</dt><dd>' + esc(p.image.type) + ' · ' + fmtSize(p.image.size) + '</dd>' + (p.x ? '<dt>X</dt><dd>' + esc(p.x) + '</dd>' : '') + '<dt>Dev buy</dt><dd>' + (p.devBuySol ? p.devBuySol + ' SOL' : 'none') + '</dd><dt>Cycle</dt><dd>every 5th call → ' + pctS(RULES.buyback_share) + ' buy &amp; burn · ' + pctS(RULES.holder_share) + ' to holders in SOL</dd><dt>Creator</dt><dd>' + (p.wallet ? esc(short(p.wallet, 5)) : 'not connected') + '</dd><dt>Status</dt><dd style="color:#8a5a00">Not launched · no SOL spent</dd></dl></div>';
+        $('#lfOut', bg).innerHTML = '<div class="result" style="margin-top:14px"><h4>' + I.check + ' Ready, not submitted</h4><div style="font-size:12.5px;color:var(--ink2)">' + esc(j.message) + '</div><dl><dt>Coin</dt><dd>' + esc(p.name) + ' ($' + esc(p.ticker) + ')</dd><dt>Pair</dt><dd>' + esc(p.pairWith) + '</dd><dt>Image</dt><dd>' + esc(p.image.type) + ' · ' + fmtSize(p.image.size) + '</dd>' + (p.x ? '<dt>X</dt><dd>' + esc(p.x) + '</dd>' : '') + '<dt>Dev buy</dt><dd>' + (p.devBuySol ? p.devBuySol + ' SOL' : 'none') + '</dd><dt>Cycle</dt><dd>every 5th call → ' + pctS(RULES.creator_share) + ' creator · ' + pctS(RULES.buyback_share) + ' buy &amp; burn · ' + pctS(RULES.holder_share) + ' to holders in SOL (dry run)</dd><dt>Creator</dt><dd>' + (p.wallet ? esc(short(p.wallet, 5)) : 'not connected') + '</dd><dt>Status</dt><dd style="color:#8a5a00">Not launched · no SOL spent</dd></dl></div>';
         go.innerHTML = 'Prepared ' + I.check; setTimeout(() => { go.disabled = false; go.textContent = 'Prepare again'; }, 1200);
         $('#lfOut', bg).scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       } catch (err) {
