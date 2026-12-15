@@ -13,6 +13,8 @@ try:
 except Exception:  # pragma: no cover
     cffi = None
 import urllib.request
+import engine as eng
+ENGINE = eng.Engine()
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PUBLIC = os.path.join(ROOT, "public")
@@ -191,6 +193,10 @@ def fetch_feed(path):
     return out, j.get("nextPageToken")
 
 def merge(found, source_ok, err=None):
+    try:
+        ENGINE.ingest(found)
+    except Exception as e:
+        print("engine ingest error", e, flush=True)
     with FEED.cond:
         FEED.fetched_at = time.time()
         changed = False
@@ -241,7 +247,7 @@ def poller():
     fails = 0
     while True:
         active = time.time() - _last_demand[0] < 600 or first
-        if active:
+        if True:
             try:
                 poll_new(4 if first else 1)
                 fails = 0
@@ -258,7 +264,7 @@ def poller():
                 except Exception as e2:
                     merge([], False, str(e)[:160])
             first = False
-        time.sleep(POLL_SECONDS if fails else FAST_POLL)
+        time.sleep(POLL_SECONDS if fails else (FAST_POLL if active else 20))
 
 # ---------------------------------------------------------------- market data
 def coin_info(mint):
@@ -447,13 +453,13 @@ def prepare_launch(d, brand=None):
         "x": ("https://x.com/" + handle) if handle else None,
         "image": {"type": img.get("type"), "size": img.get("size")},
         "devBuySol": dev_sol, "pairWith": "$" + brand,
-        "cycle": {"calls": 5, "buybacks": 2, "rewardShare": 0.4, "burnShare": 0.4},
+        "cycle": {"calls": eng.CALLS_PER_CYCLE, "buybackBurnShare": eng.BUYBACK_SHARE, "holderSolShare": eng.HOLDER_SHARE, "holderPayoutAsset": "SOL", "tokenPayouts": False, "mode": eng.mode()},
         "wallet": (d.get("wallet") if isinstance(d.get("wallet"), str) and B58.match(d.get("wallet")) else None),
     }, "message": "Prepared only. Launching is not live: nothing was signed, sent on-chain or charged."}
 
 # ---------------------------------------------------------------- http
 SITE_ORIGIN = (os.environ.get("SITE_ORIGIN") or "https://shout-terminal.onrender.com").rstrip("/")
-SPA_ROUTES = re.compile(r"^/(coins|coin/(?:[1-9A-HJ-NP-Za-km-z]{43,44}|demo-[a-z0-9-]{1,30})|launch|how-it-works)?/?$")
+SPA_ROUTES = re.compile(r"^/(coins|coin/[1-9A-HJ-NP-Za-km-z]{43,44}|launch|how-it-works)?/?$")
 
 def clamp_int(v, default, lo, hi):
     try:
@@ -566,6 +572,26 @@ class H(BaseHTTPRequestHandler):
             snap["live"] = snap["ok_at"] is not None and time.time() - snap["ok_at"] < 300
             snap["source"] = "pump.fun"
             return self.send_json(200, snap)
+        if path == "/api/engine":
+            return self.send_json(200, ENGINE.status())
+        if path == "/api/engine/summary":
+            mints = [m for m in (q.get("mints") or "").split(",") if B58.fullmatch(m)][:200]
+            return self.send_json(200, {"mode": eng.mode(), "coins": ENGINE.summary(mints)})
+        m = re.match(r"^/api/engine/coin/(root|[1-9A-HJ-NP-Za-km-z]{32,44})$", path)
+        if m:
+            mint = m.group(1)
+            if mint == "root":
+                if not ENGINE.root:
+                    return self.send_json(200, {"mint": None, "root": True, "launched": False, "mode": eng.mode(), "count": 0, "progress": 0, "cycles": [], "tracked": False, "tracking_since": ENGINE.started_at, "rules": eng.rules()})
+                mint = ENGINE.root
+            d = ENGINE.coin(mint); d["launched"] = bool(ENGINE.root and mint == ENGINE.root)
+            return self.send_json(200, d)
+        m = re.match(r"^/api/engine/holders/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
+        if m:
+            return self.send_json(200, eng.holder_snapshot(m.group(1)))
+        m = re.match(r"^/api/engine/quote/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
+        if m:
+            return self.send_json(200, eng.buyback_quote(m.group(1), 0.1), cache="public, max-age=30")
         if path == "/api/events":
             return self.events(clamp_int(q.get("v"), -1, -1, 10**9))
         m = re.match(r"^/api/coin/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
@@ -648,8 +674,14 @@ class H(BaseHTTPRequestHandler):
         code, body = prepare_launch(d)
         return self.send_json(code, body)
 
+def saver():
+    while True:
+        time.sleep(15)
+        ENGINE.save()
+
 def main():
     threading.Thread(target=poller, daemon=True).start()
+    threading.Thread(target=saver, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), H)
     srv.daemon_threads = True
     print("SHOUT listening on", PORT, flush=True)

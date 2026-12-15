@@ -14,3 +14,22 @@ Same system as a five-call callout terminal: every five pump.fun callouts for a 
 pip install -r requirements.txt
 PORT=8080 python3 server.py
 ```
+
+## Cycle engine (engine.py): buy & burn + SOL to holders
+
+Rules: every 5th distinct pump.fun callout for a coin closes a cycle. The coin's claimed creator fees (SOL) are split:
+BUYBACK_SHARE (default 0.5) buys the coin on the market and 100% of what was bought is burned; the rest is paid to
+holders in SOL, pro-rata to a balance snapshot (min MIN_HOLDER_TOKENS, dust under MIN_PAYOUT_LAMPORTS rolls over,
+pool / bonding-curve / burn / project wallets excluded). Nobody is paid in the token; callers are not paid.
+
+Status: DRY RUN ONLY. The engine counts real pump.fun callouts (from when the tracker started), records cycles and
+computes plans and distributions, but it holds no keys and builds, signs or sends no transactions. LiveExecutor is a
+deliberate stub.
+
+API: /api/engine, /api/engine/coin/<mint|root>, /api/engine/summary?mints=, /api/engine/holders/<mint>
+(needs SOLANA_RPC_URL, an indexed RPC), /api/engine/quote/<mint> (read-only Jupiter quote).
+
+Before going live: launch $SHOUT and set ROOT_MINT; fund a fee/buyback wallet and a payout wallet, with the fee wallet as
+the creator-fee recipient; a server-side signer in a secrets manager/KMS with spend limits; an indexed RPC; implement and
+audit the live executor (claim fees, Jupiter swap, SPL burn, batched SOL transfers, idempotency, retries); persistent
+storage and an always-on instance; a small-amount mainnet test; explicit owner approval to enable live mode.
