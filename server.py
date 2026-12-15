@@ -65,21 +65,35 @@ def cached(key, ttl, fn):
 
 # ---------------------------------------------------------------- text filter
 _FOLD = str.maketrans({"@": "a", "4": "a", "0": "o", "1": "i", "!": "i", "|": "i", "3": "e", "$": "s", "5": "s", "7": "t", "+": "t"})
-_BAD_SUB = [r"n+[i1]+g+[ae3]+r*s?", r"n+[i1]+gg", r"f+[a4]+gg?[o0]+t+s?", r"k[i1]ke+s?", r"ch[i1]nks?", r"wetbacks?", r"tr[a4]nn(?:y|ies)", r"retards?",
-            r"fuck\w*", r"sh[i1]t\w*", r"b[i1]tch\w*", r"p[u]ssy", r"pussies", r"asshole\w*", r"bastards?", r"wh[o0]res?", r"sluts?", r"cocksuck\w*", r"motherfuck\w*", r"d[i1]ldos?", r"jerk\s?off", r"hitler"]
-_BAD_WORD = [r"cunts?", r"rape[sd]?", r"rapist", r"nazis?", r"sp[i1]cs?", r"fags?", r"coons?", r"gooks?", r"dicks?", r"cocks?", r"cum", r"ass", r"piss\w*", r"damn", r"tits?", r"twats?", r"wanks?\w*", r"porn\w*", r"kys"]
-_BAD_RE = re.compile("(?:" + "|".join(_BAD_SUB) + r")|(?<![a-z0-9])(?:" + "|".join(_BAD_WORD) + r")(?![a-z0-9])", re.I)
+_L = r"(?<![a-z])"
+_R = r"(?![a-z])"
+# strong terms: matched on leetspeak-folded text
+_STRONG = re.compile("|".join([
+    _L + r"n+i+g{2,}(?:a|er|ah|uh|ez)\w{0,2}",
+    _L + r"f+a+g{2}[o]+t+s?" + _R,
+    r"f+u+c+k\w*",
+    _L + r"sh[i]t(?:s|ty|head|hole|ting|ted|coins?|post\w*|show|storm)?" + _R,
+    _L + r"b[i]tch\w*",
+    _L + r"cunts?" + _R,
+    r"cocksuck\w*", r"motherf\w*",
+    _L + r"assholes?" + _R,
+    _L + r"(?:whores?|sluts?|bastards?|retards?|retarded|wetbacks?|trann(?:y|ies)|k[i]kes?|ch[i]nks?|gooks?|spics?|coons?|nazis?|hitler|rapists?|rape[sd]?)" + _R,
+]), re.I)
+# weak terms: matched on the raw text only, whole words, so "a55", "Pussycat", "Cockroach", "class" are left alone
+_WEAK = re.compile(r"(?<![a-z0-9])(?:fags?|dicks?|cocks?|pussy|pussies|cum|ass|piss\w*|tits?|twats?|wank\w*|porn\w*|dildos?|kys)(?![a-z0-9])", re.I)
 
 def mask(text):
     if not text or not isinstance(text, str):
         return text
-    folded = text.translate(_FOLD)
     out = list(text)
-    for m in _BAD_RE.finditer(folded):
-        a, b = m.span()
+    spans = [m.span() for m in _STRONG.finditer(text.translate(_FOLD))] + [m.span() for m in _WEAK.finditer(text)]
+    for a, b in spans:
         for i in range(a + 1, b):
             if not out[i].isspace(): out[i] = "*"
     return "".join(out)
+
+def has_profanity(text):
+    return isinstance(text, str) and mask(text) != text
 
 def clean_symbol(v):
     return mask((v or "").lstrip("$ ").strip())
@@ -340,8 +354,11 @@ def sol_price():
 
 # ---------------------------------------------------------------- image proxy (allowlisted hosts only)
 IMG_HOSTS = ("pump.fun", "mypinata.cloud", "ipfs.io", "dexscreener.com", "uxento.io", "defined.fi",
-             "dweb.link", "nftstorage.link", "arweave.net", "twimg.com", "pinata.cloud", "w3s.link", "irys.xyz")
+             "dweb.link", "nftstorage.link", "arweave.net", "twimg.com", "pinata.cloud", "w3s.link", "irys.xyz",
+             "cf-ipfs.com", "j7m.io", "solanatracker.io", "jup.ag", "rapidlaunch.io", "digitaloceanspaces.com", "bags.fm",
+             "axiom-cdn.io", "filebase.io", "launchblitz.ai", "gmgn.ai", "padre.gg", "trybackers.com", "netlify.app")
 _img = {}
+_img_bad = {}
 _img_order = []
 _img_lock = threading.Lock()
 _img_bytes = [0]
@@ -354,6 +371,7 @@ def fetch_img(u):
     with _img_lock:
         hit = _img.get(u)
         if hit: return hit
+        if _img_bad.get(u, 0) > time.time(): return None
     if cffi is None: return None
     cands = [u]
     m = re.search(r"/ipfs/([A-Za-z0-9]{40,80})", p.path or "")
@@ -372,6 +390,9 @@ def fetch_img(u):
             val = (ctype, body)
             break
     if not val:
+        with _img_lock:
+            _img_bad[u] = time.time() + 600
+            if len(_img_bad) > 5000: _img_bad.clear()
         return None
     with _img_lock:
         _img[u] = val; _img_order.append(u); _img_bytes[0] += len(body)
@@ -399,6 +420,9 @@ def prepare_launch(d, brand=None):
     if not ticker: errs["ticker"] = "Ticker is required."
     elif not re.fullmatch(r"[A-Z0-9]{1,10}", ticker): errs["ticker"] = "Use 1-10 letters or numbers."
     if len(desc) > 500: errs["description"] = "Keep the description under 500 characters."
+    if "name" not in errs and has_profanity(name): errs["name"] = "Please choose a name without slurs or profanity."
+    if "ticker" not in errs and has_profanity(ticker): errs["ticker"] = "Please choose a ticker without slurs or profanity."
+    if "description" not in errs and has_profanity(desc): errs["description"] = "Please remove slurs or profanity from the description."
     handle = None
     if xin:
         m = X_RE.match(xin)
@@ -428,6 +452,7 @@ def prepare_launch(d, brand=None):
     }, "message": "Prepared only. Launching is not live: nothing was signed, sent on-chain or charged."}
 
 # ---------------------------------------------------------------- http
+SITE_ORIGIN = (os.environ.get("SITE_ORIGIN") or "https://shout-terminal.onrender.com").rstrip("/")
 SPA_ROUTES = re.compile(r"^/(coins|coin/(?:[1-9A-HJ-NP-Za-km-z]{43,44}|demo-[a-z0-9-]{1,30})|launch|how-it-works)?/?$")
 
 def clamp_int(v, default, lo, hi):
@@ -438,7 +463,7 @@ def clamp_int(v, default, lo, hi):
     return max(lo, min(hi, n))
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-       "font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self'; "
+       "font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; "
        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
 
 class H(BaseHTTPRequestHandler):
@@ -475,10 +500,10 @@ class H(BaseHTTPRequestHandler):
         if path.endswith(".ico"): ctype = "image/x-icon"
         with open(path, "rb") as f: body = f.read()
         if path.endswith(".html"):
-            host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "localhost").split(",")[0].strip()
-            host = re.sub(r"[^A-Za-z0-9.:-]", "", host)
-            proto = "http" if host.startswith(("localhost", "127.")) else "https"
-            body = body.replace(b"%BRAND%", BRAND.encode()).replace(b"%ORIGIN%", (proto + "://" + host).encode())
+            cpath = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
+            canon = cpath if (status == 200 and SPA_ROUTES.match(cpath)) else "/"
+            if canon in ("/launch", "/how-it-works"): canon = "/"
+            body = body.replace(b"%BRAND%", BRAND.encode()).replace(b"%ORIGIN%", SITE_ORIGIN.encode()).replace(b"%CANON%", (SITE_ORIGIN + ("" if canon == "/" else canon)).encode() + (b"/" if canon == "/" else b""))
         gz = ctype.startswith(("text/", "image/svg", "application/json")) and "gzip" in (self.headers.get("Accept-Encoding") or "")
         if gz: body = gzip.compress(body, 6)
         self.send_response(status)
@@ -499,6 +524,22 @@ class H(BaseHTTPRequestHandler):
             if path.startswith("/api/"):
                 _last_demand[0] = time.time()
                 return self.api(path, q)
+            if path in ("/robots.txt", "/sitemap.xml"):
+                if path == "/robots.txt":
+                    body = ("User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: " + SITE_ORIGIN + "/sitemap.xml\n").encode()
+                    ctype = "text/plain; charset=utf-8"
+                else:
+                    body = ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+                            "".join("  <url><loc>%s%s</loc></url>\n" % (SITE_ORIGIN, p) for p in ("/", "/coins")) + "</urlset>\n").encode()
+                    ctype = "application/xml; charset=utf-8"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                if self.command != "HEAD": self.wfile.write(body)
+                return
             if SPA_ROUTES.match(path):
                 return self.send_file(os.path.join(PUBLIC, "index.html"), "no-cache")
             fp = os.path.normpath(os.path.join(PUBLIC, path.lstrip("/")))
@@ -542,7 +583,11 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 v = None
             if not v:
-                return self.send_json(404, {"error": "image_unavailable"}, cache="public, max-age=300")
+                self.send_response(204)
+                self.send_header("Cache-Control", "public, max-age=900")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                return
             self.send_response(200)
             self.send_header("Content-Type", v[0])
             self.send_header("Cache-Control", "public, max-age=86400")

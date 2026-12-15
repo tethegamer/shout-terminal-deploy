@@ -13,8 +13,9 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl = u => { try { const x = new URL(u); return (x.protocol === 'https:') ? x.href : ''; } catch { return ''; } };
-const IMG_HOSTS = ['pump.fun','mypinata.cloud','ipfs.io','dexscreener.com','uxento.io','defined.fi','dweb.link','nftstorage.link','arweave.net','twimg.com','pinata.cloud','w3s.link','irys.xyz'];
-const imgUrl = u => { const s = safeUrl(u); if (!s) return ''; try { const h = new URL(s).hostname; if (IMG_HOSTS.some(x => h === x || h.endsWith('.' + x))) return '/api/img?u=' + encodeURIComponent(s); } catch {} return s; };
+const IMG_HOSTS = ['pump.fun','mypinata.cloud','ipfs.io','dexscreener.com','uxento.io','defined.fi','dweb.link','nftstorage.link','arweave.net','twimg.com','pinata.cloud','w3s.link','irys.xyz','cf-ipfs.com','j7m.io','solanatracker.io','jup.ag','rapidlaunch.io','digitaloceanspaces.com','bags.fm','axiom-cdn.io','filebase.io','launchblitz.ai','gmgn.ai','padre.gg','trybackers.com','netlify.app'];
+const BAD_IMG = new Set();
+const imgUrl = u => { const s = safeUrl(u); if (!s) return ''; try { const h = new URL(s).hostname; if (IMG_HOSTS.some(x => h === x || h.endsWith('.' + x))) { const p = '/api/img?u=' + encodeURIComponent(s); return BAD_IMG.has(p) ? '' : p; } } catch {} return ''; };
 const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const COIN_MINT = /^[1-9A-HJ-NP-Za-km-z]{43,44}$/;
 const short = (a, n = 4) => a ? a.slice(0, n) + '…' + a.slice(-n) : '';
@@ -69,7 +70,7 @@ function avatar(name, url) {
   const fall = esc(String(name || '?').slice(0, 1).toUpperCase());
   return '<div class="av" style="background:' + colorFor(name) + '">' + (u ? '<img src="' + esc(u) + '" alt="" loading="lazy" referrerpolicy="no-referrer" >' : '') + fall + '</div>';
 }
-document.addEventListener('error', e => { const t = e.target; if (t && t.tagName === 'IMG' && t.closest && t.closest('.imgor,.av')) t.remove(); }, true);
+document.addEventListener('error', e => { const t = e.target; if (t && t.tagName === 'IMG' && t.closest && t.closest('.imgor,.av')) { BAD_IMG.add(t.getAttribute('src')); t.remove(); } }, true);
 const fmtSize = b => b < 1024 ? b + ' B' : (b / 1024).toFixed(b < 10240 ? 1 : 0) + ' KB';
 const isPumpCoin = c => /pump$/.test(c.mint || '') || c.dex === 'pumpfun' || c.dex === 'pumpswap';
 const venueUrl = c => isPumpCoin(c) ? 'https://pump.fun/coin/' + c.mint : 'https://dexscreener.com/solana/' + c.mint;
@@ -377,7 +378,7 @@ class Chart {
     const last = this.data[this.data.length - 1]; const lv = last[4] * m; const ly = Math.round(y(lv)) + .5; const up = last[4] >= last[1];
     if (ly > TOP - 2 && ly < TOP + priceH + 2) {
       g.setLineDash([3, 3]); g.strokeStyle = up ? '#12a96a' : '#e0383e'; g.beginPath(); g.moveTo(0, ly); g.lineTo(pw, ly); g.stroke(); g.setLineDash([]);
-      this.tag(g, pw, ly, this.fmt(lv), up ? '#12a96a' : '#e0383e', AX);
+      this.tag(g, pw, ly, this.fmt(lv), up ? '#0a7a48' : '#c0171e', AX);
     }
     // crosshair
     let cur = vis[vis.length - 1];
@@ -389,7 +390,7 @@ class Chart {
     }
     const chg = cur[1] ? (cur[4] - cur[1]) / cur[1] * 100 : 0;
     this.legend.innerHTML = (W < 420 ? '' : '<span>' + esc(new Date(cur[0] * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: this.tf === '1s' ? '2-digit' : undefined, hour12: false })) + '</span>') +
-      '<span>O <b>' + this.fmt(cur[1] * m) + '</b></span><span>H <b>' + this.fmt(cur[2] * m) + '</b></span><span>L <b>' + this.fmt(cur[3] * m) + '</b></span><span>C <b style="color:' + (chg >= 0 ? '#047a45' : '#e0383e') + '">' + this.fmt(cur[4] * m) + '</b></span>' + (W < 420 ? '' : '<span>V <b>' + usd(cur[5]) + '</b></span>');
+      '<span>O <b>' + this.fmt(cur[1] * m) + '</b></span><span>H <b>' + this.fmt(cur[2] * m) + '</b></span><span>L <b>' + this.fmt(cur[3] * m) + '</b></span><span>C <b style="color:' + (chg >= 0 ? '#047a45' : '#c0171e') + '">' + this.fmt(cur[4] * m) + '</b></span>' + (W < 420 ? '' : '<span>V <b>' + usd(cur[5]) + '</b></span>');
   }
   tag(g, pw, yy, text, col, AX) { g.fillStyle = col; const w = AX - 4; g.beginPath(); g.roundRect ? g.roundRect(pw + 2, yy - 9, w, 18, 4) : g.rect(pw + 2, yy - 9, w, 18); g.fill(); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(text, pw + 6, yy); g.textBaseline = 'alphabetic'; }
   fmt(v) { return this.mult === 1 ? fmtPrice(v) : usd(v); }
@@ -405,6 +406,11 @@ function thesisHtml(t) {
   if (!t) return '<span style="color:var(--faint)">No thesis</span>';
   t = String(t).replace(/@\[([^\]]{1,40})\]\([0-9a-f-]{8,40}\)/gi, '@$1');
   return esc(t).replace(/https?:\/\/[^\s<]+/g, m => { const u = safeUrl(m.replace(/&amp;/g, '&')); if (!u) return m; let host = ''; try { const x = new URL(u); host = x.hostname.replace(/^www\./, '') + (x.pathname.length > 1 ? x.pathname.slice(0, 18) + (x.pathname.length > 18 ? '…' : '') : ''); } catch {} return '<a href="' + esc(u) + '" target="_blank" rel="noopener nofollow">' + esc(host) + '</a>'; });
+}
+function thesisText(t) {
+  if (!t) return '<span style="color:var(--faint)">No thesis</span>';
+  t = String(t).replace(/@\[([^\]]{1,40})\]\([0-9a-f-]{8,40}\)/gi, '@$1').replace(/https?:\/\/[^\s<]+/g, m => { try { const x = new URL(m); return x.hostname.replace(/^www\./, '') + (x.pathname.length > 1 ? x.pathname.slice(0, 18) + (x.pathname.length > 18 ? '…' : '') : ''); } catch { return ''; } });
+  return esc(t);
 }
 function coinMini(x) {
   const img = imgUrl(x.image);
@@ -688,7 +694,7 @@ function liveCard(c) {
   return '<a class="card coin-card" href="/coin/' + esc(c.mint) + '" data-link><div class="top-row">' + imgOr(c.image, c.symbol || '?', 'ci') +
     '<div style="min-width:0"><h3>$' + esc((c.symbol || '?').slice(0, 16)) + ' <span class="tag live">live</span></h3><div class="nm">' + esc(c.name || '') + ' · ' + esc(short(c.mint)) + '</div></div><span class="arrow">' + I.ext + '</span></div>' +
     '<div class="mc">' + usd(c.mcap) + (c.best != null ? ' <span class="chg ' + (c.best >= 1 ? 'up' : 'dn') + '">best call ' + c.best.toFixed(2) + 'x</span>' : '') + '</div>' +
-    '<div class="thesis">' + thesisHtml(c.thesis) + '</div>' +
+    '<div class="thesis">' + thesisText(c.thesis) + '</div>' +
     '<div class="bottom" style="grid-template-columns:auto 1fr auto"><div><span>📣 Calls seen</span><strong>' + c.calls.length + '</strong></div><div class="callers" style="justify-self:center">' + callers.map(x => avatar(x.caller, x.avatar)).join('') + '</div><div style="text-align:right"><span style="justify-content:flex-end">Last call</span><strong style="font-size:12.5px">' + ago(c.last) + '</strong></div></div></a>';
 }
 class CoinsView {
@@ -755,7 +761,7 @@ function howModal() {
     '<li><span class="n">3</span><div><b>Buyback one pays callers</b><span>Tokens bought by the reward wallet are split equally across every eligible caller wallet.</span></div></li>' +
     '<li><span class="n">4</span><div><b>Buyback two burns</b><span>Tokens bought by the burn wallet are burned on-chain, so supply only goes down.</span></div></li>' +
     '<li><span class="n">5</span><div><b>Everything pairs with ' + esc(TICK) + '</b><span>Every coin launched here pairs with ' + esc(TICK) + ' and follows the same five-callout cycle.</span></div></li></ol>' +
-    '<div><b style="font-size:13px">Creator fee split</b><div class="split"><i></i><i></i><i></i></div><div class="split-lab"><span>40% caller rewards</span><span>40% burn</span><span>20% platform</span></div></div>' +
+    '<div><b style="font-size:13px">Creator fee split</b><div class="split" role="img" aria-label="20% creator, 40% to callers, 40% to burn"><i></i><i></i><i></i></div><div class="split-lab"><span>20% creator</span><span>40% to callers</span><span>40% to burn</span></div></div>' +
     '<div class="notice"><b>Preview:</b> ' + esc(TICK) + ' hasn’t launched, so terminal stats, cycles and demo coins on this site are simulated. The pump.fun callout feed is real.</div>',
     null, { path: '/how-it-works' });
 }
@@ -769,7 +775,7 @@ function launchModal() {
     '<div class="row2"><div class="field" data-f="x"><label for="fX">X profile <small>optional</small></label><input id="fX" placeholder="https://x.com/handle" autocomplete="off"><div class="err"></div></div>' +
     '<div class="field" data-f="devBuy"><label for="fDev">Dev buy <small>optional</small></label><div class="suffix"><input id="fDev" inputmode="decimal" placeholder="0.0"><i>SOL</i></div><div class="hint" id="devUsd"></div><div class="err"></div></div></div>' +
     '<div class="pair-box"><span class="lock" aria-hidden="true">🔒</span><div><b>Locked pair: ' + esc(TICK) + '</b><br>Every coin launched here pairs with ' + esc(TICK) + '. This can’t be changed.</div></div>' +
-    '<div class="fee-box"><b>Creator fee split</b><div class="split"><i></i><i></i><i></i></div><div class="split-lab"><span>40% caller rewards</span><span>40% burn</span><span>20% platform</span></div><p>Every five calls, two wallets buy your coin from these fees. One pays eligible callers equally, one burns.</p></div>' +
+    '<div class="fee-box"><b>Creator fee split</b><div class="split" role="img" aria-label="20% creator, 40% to callers, 40% to burn"><i></i><i></i><i></i></div><div class="split-lab"><span>20% creator</span><span>40% to callers</span><span>40% to burn</span></div><p>Every five calls, two wallets buy your coin from these fees. One pays eligible callers equally, one burns.</p></div>' +
     '<div class="fund-box"><b>Fund your creator wallet</b><p>When launch opens, the creator wallet needs SOL for your dev buy plus roughly 0.02–0.03 SOL for pump.fun and network fees. Keep a little extra for transaction fees. You’ll sign in your own wallet; ' + esc(NAME) + ' never holds your keys.</p><p class="now">Right now launch is not live: nothing is signed, sent on-chain or charged.</p></div>' +
     '<div id="lfWallet" class="hint" style="margin:-4px 0 12px;font-size:12px;color:var(--mute)"></div>' +
     '<button class="btn mint wide" type="submit" id="lfGo">Prepare launch</button><div id="lfOut"></div></form>';
