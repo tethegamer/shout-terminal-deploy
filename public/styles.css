@@ -562,3 +562,7 @@ table.mini td{padding:4px 6px;border-top:1px solid var(--line2)}
 .unavail b{display:block}
 .fine.pad{padding:0 20px 12px;margin:0}
 @media (max-width:760px){.nl.wide{margin:0 14px 12px}.fine.pad{padding:0 14px 12px}}
+/* r6: inline links in callout text at least 24px tall */
+.co .msg a{display:inline-block;min-height:24px;line-height:24px;padding:0 2px;margin:0 -2px}
+.eng-down{display:block;margin-top:6px;color:#6b4e12;font-size:12px}
+.store-note{color:var(--ink2)}

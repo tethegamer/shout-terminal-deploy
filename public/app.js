@@ -158,6 +158,7 @@ const pctS = x => Math.round(x * 100) + '%';
 const ENG_SUM = new Map();
 const whenShort = s => s ? new Date(s * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
 function splitBar() { return '<div class="split three" role="img" aria-label="Fee split: ' + pctS(RULES.creator_share) + ' creator, ' + pctS(RULES.buyback_share) + ' buy and burn, ' + pctS(RULES.holder_share) + ' to holders in SOL"><i style="flex:' + RULES.creator_share + '"></i><i style="flex:' + RULES.buyback_share + '"></i><i style="flex:' + RULES.holder_share + '"></i></div><div class="split-lab"><span>' + pctS(RULES.creator_share) + ' creator</span><span>🔥 ' + pctS(RULES.buyback_share) + ' buy &amp; burn</span><span>◎ ' + pctS(RULES.holder_share) + ' to holders in SOL</span></div>'; }
+function splitLine() { return 'When ' + esc(TICK) + ' is live, every 5th callout will use creator fees: ' + pctS(RULES.creator_share) + ' to the creator, ' + pctS(RULES.buyback_share) + ' to buy and burn, ' + pctS(RULES.holder_share) + ' to holders in SOL.'; }
 function defaultsNote() { return 'Defaults, not yet confirmed by the owner: holders need at least ' + compact(RULES.min_holder_tokens, 0) + ' tokens at the snapshot, payouts under ' + RULES.min_payout_sol + ' SOL roll into the next cycle, and callers aren’t paid. Pool, bonding curve, burn and project wallets are excluded.'; }
 const Demo = { coins: new Map(), listeners: new Set() };
 function demoInit() {
@@ -427,9 +428,16 @@ function thesisText(t) {
   if (!t) return '<span style="color:var(--faint)">No thesis</span>';
   return linkParts(t).map(p => esc(p.text != null ? p.text : linkLabel(p.url))).join('');
 }
+async function coinFromFeed(mint) {
+  const hit = () => Live.items.find(x => x.mint === mint && (x.symbol || x.name));
+  if (hit()) return hit();
+  try { const j = await api('callouts?chain=solana&take=300'); const x = (j.items || []).find(x => x.mint === mint && (x.symbol || x.name)); if (x) return x; } catch {}
+  try { const m = await api('coinmeta/' + mint); if (m && (m.symbol || m.name)) return m; } catch {}
+  return null;
+}
 function coinMini(x) {
   const img = imgUrl(x.image);
-  const inner = '<span class="imgor mt-wrap"><span class="mt" style="background:' + colorFor(x.symbol) + '">' + esc((x.symbol || '?').slice(0, 1)) + '</span>' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>' + '$' + esc((x.symbol || '').slice(0, 14));
+  const inner = '<span class="imgor mt-wrap"><span class="mt" style="background:' + colorFor(x.symbol) + '">' + esc((x.symbol || x.name || '?').slice(0, 1)) + '</span>' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>' + esc(x.symbol ? '$' + x.symbol.slice(0, 14) : (x.name ? String(x.name).slice(0, 16) : short(x.mint || '', 4)));
   if (x.chain === 'solana' && B58.test(x.mint)) return '<a class="coin-mini" href="/coin/' + esc(x.mint) + '" data-link>' + inner + '</a>';
   return '<span class="coin-mini">' + inner + ' <span class="chainb">' + esc(x.chain) + '</span></span>';
 }
@@ -567,10 +575,12 @@ class CoinView {
     const c = this.c;
     try {
       const j = await api('coin/' + c.mint);
+      if (j && j.error) { const er = new Error(j.error); er.status = j.error === 'not_found' ? 404 : 503; er.body = j; throw er; }
       const li0 = Live.items.find(x => x.mint === c.mint);
+      if (!j.symbol && !j.name) { const fb = await coinFromFeed(c.mint); if (fb) { j = Object.assign({}, j, { symbol: fb.symbol, name: fb.name, image: j.image || fb.image }); } }
       Object.assign(c, { name: j.name || c.name, symbol: j.symbol || c.symbol, image: j.image || c.image || (li0 && li0.image) || null, price: j.price, mcap: j.mcap, supply: j.supply || (/pump$/.test(c.mint) ? 1e9 : null), volume24: j.volume24, change: j.change24, pool: j.pool, dex: j.dex });
       c.loadErr = null;
-      if (first || !this._shown) { this._shown = true; this.renderHero(); const bb = $('#buyBtn', this.el); if (bb) { bb.innerHTML = 'Buy $' + esc(c.symbol || '') + ' ' + I.ext; bb.href = venueUrl(c); } const tb = $('#feedCard [data-tab=coin]', this.el); if (tb) tb.innerHTML = '$' + esc(c.symbol || 'coin') + ' calls <span class="tag live">live</span>'; document.title = '$' + (c.symbol || '') + ' · ' + NAME; this.loadChart(); if (!c.supply) $('#modeBtns [data-mode=mcap]', this.el).disabled = true; }
+      if (first || !this._shown) { this._shown = true; this.renderHero(); const bb = $('#buyBtn', this.el); if (bb) { bb.innerHTML = 'Buy $' + esc(c.symbol || '') + ' ' + I.ext; bb.href = venueUrl(c); } const tb = $('#feedCard [data-tab=coin]', this.el); if (tb) tb.innerHTML = esc(c.symbol ? '$' + c.symbol : (c.name || 'Coin')) + ' calls <span class="tag live">live</span>'; document.title = (c.symbol ? '$' + c.symbol : c.name || short(c.mint, 4)) + ' · ' + NAME; this.loadChart(); if (!c.supply) $('#modeBtns [data-mode=mcap]', this.el).disabled = true; }
       // live ticks for 1s & last-candle updates
       if (c.price) {
         if (false) {}
@@ -585,13 +595,14 @@ class CoinView {
         this._shown = true;
         c.loadErr = e.status === 404 ? 'DexScreener has no pair for this mint yet.' : 'Market data unavailable (' + e.message + ').';
         let li = Live.items.find(x => x.mint === c.mint);
-        if (e.status === 404 && !li) { await new Promise(r => setTimeout(r, 1800)); li = Live.items.find(x => x.mint === c.mint); }
+        if (!li) li = await coinFromFeed(c.mint);
         if (e.status === 404 && !li && !c.symbol && !fb.symbol) { this.destroy(); notFound(this.el, 'Coin not found', 'No market or callouts exist for <span class="mono">' + esc(short(c.mint, 6)) + '</span>. Check the mint address.'); return; }
-        document.title = (c.symbol ? '$' + c.symbol : c.name || short(c.mint, 4)) + ' · ' + NAME;
         const fb = (e.body && e.body.fallback) || {};
         if (li) { c.symbol = c.symbol || li.symbol; c.name = c.name || li.name; c.image = c.image || li.image; c.mcap = li.mcap_now; }
+        if (li) c.symbol = c.symbol || li.symbol || '';
         c.symbol = c.symbol || fb.symbol || ''; c.name = c.name || fb.name || ''; c.image = c.image || fb.image || null; if (!c.mcap && fb.mcap) c.mcap = fb.mcap;
-        const tb = $('#feedCard [data-tab=coin]', this.el); if (tb && c.symbol) tb.innerHTML = '$' + esc(c.symbol) + ' calls <span class="tag live">live</span>';
+        const tb = $('#feedCard [data-tab=coin]', this.el); if (tb) tb.innerHTML = esc(c.symbol ? '$' + c.symbol : (c.name || 'Coin')) + ' calls <span class="tag live">live</span>';
+        document.title = (c.symbol ? '$' + c.symbol : c.name || short(c.mint, 4)) + ' · ' + NAME;
         if (/pump$/.test(c.mint)) c.supply = c.supply || 1e9;
         if (c.mcap && c.supply) c.price = c.mcap / c.supply;
         this.renderHero(); this.updateHead(); this.loadChart();
@@ -608,7 +619,7 @@ class CoinView {
   // ---- feed
   renderFeedShell() {
     const c = this.c, card = $('#feedCard', this.el), real = !c.demo;
-    const tabs = real ? [['coin', '$' + (c.symbol || 'coin') + ' calls', '<span class="tag live">live</span>'], ['live', 'All pump.fun', '<span class="tag live">live</span>']]
+    const tabs = real ? [['coin', c.symbol ? '$' + c.symbol + ' calls' : (c.name ? esc(c.name) + ' calls' : 'Coin calls'), '<span class="tag live">live</span>'], ['live', 'All pump.fun', '<span class="tag live">live</span>']]
       : [['coin', TICK, '<span class="tag idle">soon</span>'], ['live', 'pump.fun', '<span class="tag live">live</span>']];
     card.innerHTML = '<div class="feed-head"><h2>' + I.radio + 'Live callouts</h2><span id="liveTag"></span><div class="acts"><button type="button" id="fMute" title="Sound on new callouts">' + I.mute + '</button><button type="button" id="fPause" title="Pause feed">' + I.pause + '</button></div></div>' +
       '<div class="feed-tabs" role="tablist">' + tabs.map(t => '<button type="button" role="tab" data-tab="' + t[0] + '" class="' + (t[0] === this.feedTab ? 'on' : '') + '">' + esc(t[1]) + ' ' + t[2] + '</button>').join('') + '</div>' +
@@ -680,15 +691,19 @@ class CoinView {
   // ---- cycles
   async loadEng() {
     const c = this.c;
-    try { const e = await api('engine/coin/' + (c.demo ? 'root' : c.mint)); const prev = this.eng; this.eng = e; this.engErr = false;
+    try { const e = await api('engine/coin/' + (c.demo ? 'root' : c.mint));
+      const okNum = v => typeof v === 'number' && isFinite(v);
+      if (!e || e.error || !okNum(e.count) || !okNum(e.progress) || !Array.isArray(e.cycles)) { const er = new Error('engine unavailable'); er.status = 503; throw er; }
+      const prev = this.eng; this.eng = e; this.engErr = false;
       const changed = !prev || prev.count !== e.count || prev.cycles.length !== e.cycles.length;
       if (changed) { this.renderHero(prev && e.count > prev.count ? 'new' : null); this.renderCycles(prev && e.cycles.length > prev.cycles.length); }
       if (!this._extras) { this._extras = true; this.loadExtras(); }
-    } catch (err) { this.engErr = true; if (!this.eng) { this.renderHero(); const el = $('#cycles', this.el); if (el && !el.innerHTML) el.innerHTML = '<div class="empty"><b>Cycle engine unavailable</b>Retrying…</div>'; } }
+    } catch (err) { this.engErr = true; if (this.eng && err && /engine unavailable/.test(err.message)) this.eng = null; if (!this.eng) { this.renderHero(); this.renderCycles(); const el = $('#cycles', this.el); if (el && !el.innerHTML) el.innerHTML = '<div class="empty"><b>Cycle engine unavailable</b>Retrying…</div>'; } }
   }
   async loadExtras() {
     const c = this.c; const box = () => $('#cycExtras', this.el);
     if (c.demo) { this._ex = '<div class="ex"><h4>◎ Holder SOL payouts</h4><p>The holder snapshot starts when ' + esc(TICK) + ' launches. Until then there are no balances to pay, so no amounts are shown.</p></div>'; if (box()) box().innerHTML = this._ex; return; }
+    if (!this.eng || this.eng.tracked === false) { const html0 = '<div class="ex"><h4>◎ Holder SOL payout preview</h4><p>No cycle is tracked for this coin, so there is no holder snapshot. No payout amounts are shown.</p><p class="src">' + defaultsNote() + '</p></div>'; this._ex = html0; if (box()) box().innerHTML = html0; return; }
     const [h, q] = await Promise.all([api('engine/holders/' + c.mint).catch(() => null), isPumpCoin(c) ? api('engine/quote/' + c.mint).catch(() => null) : Promise.resolve(null)]);
     let html = '<div class="ex"><h4>🔥 Buyback preview</h4>';
     if (q && q.ok && q.out_raw) html += '<p>Right now <b>' + q.sol + ' SOL</b> of buyback would buy about <b>' + compact(Number(q.out_raw) / 1e6) + ' ' + esc(c.symbol ? '$' + c.symbol : (c.name || short(c.mint) + ' tokens')) + '</b>, and all of it would be burned if this coin ran the cycle. <span class="src">Jupiter quote · read-only · price impact ' + q.price_impact_pct.toFixed(2) + '% · ' + esc((q.route || []).join(' → ')) + '</span></p>';
@@ -703,7 +718,7 @@ class CoinView {
     const c = this.c, el = $('#cycles', this.el); if (!el) return; const e = this.eng; const sym = c.symbol ? '$' + c.symbol : 'the coin';
     const cyc = e ? e.cycles : [];
     const real = !c.demo;
-    const head = '<div class="cycles-head"><h2>' + I.box + (real ? 'Preview cycles' : 'Cycle history') + '</h2><span class="count-badge">' + cyc.length + '</span><span class="tag demo">' + (real ? 'Not a ' + esc(NAME) + ' launch' : 'Dry run') + '</span>' +
+    const head = '<div class="cycles-head"><h2>' + I.box + (real ? 'Preview cycles' : 'Cycle history') + '</h2><span class="count-badge">' + (!e && this.engErr ? '—' : cyc.length) + '</span><span class="tag demo">' + (real ? 'Not a ' + esc(NAME) + ' launch' : 'Dry run') + '</span>' +
       '<div class="wallets"><span>Buyback &amp; burn wallet<span class="addr-chip">set at launch</span></span><span>SOL payout wallet<span class="addr-chip">set at launch</span></span></div></div>';
     const rules = (real ? '<div class="nl wide"><b>Not launched on ' + esc(NAME) + '.</b> These rows show when a cycle <i>would</i> have triggered if this coin had launched here. Nothing was claimed, bought, burned or paid.</div>' : '') +
       '<div class="rules"><div><b>🔥 ' + pctS(RULES.buyback_share) + ' buy &amp; burn</b><span>When live, every 5th callout will use this share of the claimed creator fees to buy ' + esc(sym) + ' on the market, and every token bought will be burned.</span></div>' +
@@ -711,14 +726,15 @@ class CoinView {
       '<p class="fine pad">' + defaultsNote() + '</p>';
     let body;
     if (!e) body = this.engErr ? '<div class="empty"><b>Cycle engine unavailable</b>Can’t load cycles right now. Retrying…</div>' : '<div class="empty">Loading cycles…</div>';
-    else if (!cyc.length) body = '<div class="empty"><b>No cycles yet</b>' + (c.demo && !e.launched ? 'Cycles start once ' + esc(TICK) + ' launches. Every 5th callout will trigger a buy &amp; burn and a SOL payout to holders.' : (real ? 'A preview row is recorded at every 5th callout counted ' : 'A dry-run cycle is recorded at every 5th callout counted ') + (e.tracking_since ? 'since ' + whenShort(e.tracking_since) : '') + '. ' + (5 - e.progress) + ' to go.') + '</div>';
+    else if (!cyc.length) body = '<div class="empty"><b>No cycles yet</b>' + (c.demo && !e.launched ? 'Cycles start once ' + esc(TICK) + ' launches. ' + splitLine() + '' : (real ? 'A preview row is recorded at every 5th callout counted ' : 'A dry-run cycle is recorded at every 5th callout counted ') + (e.tracking_since ? 'since ' + whenShort(e.tracking_since) : '') + '. ' + (5 - e.progress) + ' to go.') + '</div>';
     else {
       const show = this.cycShow || 10; const rows = cyc.slice(0, show);
       body = '<div class="table-scroll"><table class="tbl stack"><thead><tr><th>Cycle</th><th>Callouts</th><th>Recorded</th><th>Buy &amp; burn</th><th>Holders (SOL)</th><th class="rc">Status</th></tr></thead><tbody>' +
         rows.map((x, i) => '<tr class="' + (flash && i === 0 ? 'flash' : '') + '"><td data-l="Cycle"><b>#' + x.n + '</b></td><td data-l="Callouts" class="num">#' + x.range[0] + '–' + x.range[1] + '</td><td data-l="Recorded" title="' + esc(new Date(x.at * 1000).toLocaleString()) + '">' + ago(x.at * 1000) + '</td><td data-l="Buy &amp; burn" class="num">' + pctS(RULES.buyback_share) + ' of fees · not executed</td><td data-l="Holders (SOL)" class="num">' + pctS(RULES.holder_share) + ' of fees · not paid</td><td class="rc" data-l="Status"><span class="tag demo" title="Dry run: no transaction was built, signed or sent">dry run · no tx</span></td></tr>').join('') +
         '</tbody></table></div>' + (cyc.length > show ? '<div class="more-row"><button class="btn ghost sm" id="cycMore">Show more (' + (cyc.length - show) + ')</button></div>' : '');
     }
-    el.innerHTML = head + rules + body + '<div class="extras" id="cycExtras">' + (this._ex || '') + '</div>';
+    const storeNote = '<p class="fine pad store-note">Counts are kept in free storage: they can reset, and callouts can be missed, while the free instance sleeps or the free Key Value store restarts.</p>';
+    el.innerHTML = head + rules + body + storeNote + '<div class="extras" id="cycExtras">' + (this._ex || '') + '</div>';
     const m = $('#cycMore', el); if (m) m.addEventListener('click', () => { this.cycShow = (this.cycShow || 10) + 15; this.renderCycles(); });
   }
 
@@ -743,8 +759,8 @@ function engPill(m) { const v = ENG_SUM.get(m); return v ? ' <span class="five" 
 function liveCard(c) {
   const img = imgUrl(c.image);
   const callers = [...new Map(c.calls.map(x => [x.caller, x])).values()].slice(0, 5);
-  return '<a class="card coin-card" href="/coin/' + esc(c.mint) + '" data-link><div class="top-row">' + imgOr(c.image, c.symbol || '?', 'ci') +
-    '<div style="min-width:0"><h3>$' + esc((c.symbol || '?').slice(0, 16)) + ' <span class="tag live">live</span></h3><div class="nm">' + esc(c.name || '') + ' · ' + esc(short(c.mint)) + '</div></div><span class="arrow">' + I.ext + '</span></div>' +
+  return '<a class="card coin-card" href="/coin/' + esc(c.mint) + '" data-link><div class="top-row">' + imgOr(c.image, c.symbol || c.name || '?', 'ci') +
+    '<div style="min-width:0"><h3>' + esc(c.symbol ? '$' + c.symbol.slice(0, 16) : (c.name ? String(c.name).slice(0, 18) : short(c.mint, 4))) + ' <span class="tag live">live</span></h3><div class="nm">' + esc(c.name || '') + ' · ' + esc(short(c.mint)) + '</div></div><span class="arrow">' + I.ext + '</span></div>' +
     '<div class="mc">' + usd(c.mcap) + engPill(c.mint) + (c.best != null ? ' <span class="chg ' + (c.best >= 1 ? 'up' : 'dn') + '">best call ' + c.best.toFixed(2) + 'x</span>' : '') + '</div>' +
     '<div class="thesis">' + thesisText(c.thesis) + '</div>' +
     '<div class="bottom" style="grid-template-columns:auto 1fr auto"><div><span>📣 ' + (ENG_SUM.get(c.mint) ? 'Calls counted' : 'Calls in feed') + '</span><strong>' + (ENG_SUM.get(c.mint) ? ENG_SUM.get(c.mint).count : c.calls.length) + '</strong></div><div class="callers" style="justify-self:center">' + callers.map(x => avatar(x.caller, x.avatar)).join('') + '</div><div style="text-align:right"><span style="justify-content:flex-end">Last call</span><strong style="font-size:12.5px">' + ago(c.last) + '</strong></div></div></a>';
@@ -755,7 +771,7 @@ class CoinsView {
     this.q = qs.get('q') || ''; this.sort = ['Most calls', 'Newest', 'Most cycles'].includes(qs.get('sort')) ? qs.get('sort') : 'Most calls';
     el.innerHTML = '<div class="page-head"><h1>Coins</h1><span class="count-badge" id="cCount"></span><div class="tools"><label class="search' + (this.q ? ' has' : '') + '" id="sBox">' + I.search + '<input id="sIn" type="search" placeholder="Search name, ticker, mint" autocomplete="off" spellcheck="false" value="' + esc(this.q) + '"><button type="button" class="clr" id="sClr" title="Clear">' + I.close + '</button></label>' +
       '<div class="select"><select id="sSort" aria-label="Sort">' + ['Most calls', 'Newest', 'Most cycles'].map(s => '<option' + (s === this.sort ? ' selected' : '') + '>' + s + '</option>').join('') + '</select>' + I.chev + '</div></div></div>' +
-      '<div class="sec-title">Launched on ' + esc(NAME) + '<small>No coins have launched yet.</small></div><div class="card empty launched-empty"><b>Nothing launched yet</b>Coins launched here run the cycle: every 5th pump.fun callout buys the coin and burns it, and pays holders in SOL from creator fees.<br><button class="btn mint sm" type="button" data-open="launch">Launch a coin</button> <button class="btn ghost sm" type="button" data-open="how">How it works</button></div>' +
+      '<div class="sec-title">Launched on ' + esc(NAME) + '<small>No coins have launched yet.</small></div><div class="card empty launched-empty"><b>Nothing launched yet</b>' + splitLine() + ' Right now this is a dry run.<br><button class="btn mint sm" type="button" data-open="launch">Launch a coin</button> <button class="btn ghost sm" type="button" data-open="how">How it works</button></div>' +
       '<div class="sec-title">Called on pump.fun right now <span class="tag live">Live</span><small id="liveNote"></small></div><div class="coin-grid" id="gLive"></div>';
     const inp = $('#sIn', el); let deb;
     inp.addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(() => { this.q = inp.value; $('#sBox', el).classList.toggle('has', !!this.q); this.sync(); this.draw(); }, 60); });
@@ -786,8 +802,11 @@ class CoinsView {
   }
   fetchSum(mints) {
     if (!mints.length || Date.now() - (this._sumAt || 0) < 8000) return; this._sumAt = Date.now();
-    api('engine/summary?mints=' + mints.join(',')).then(j => { let ch = false; for (const [m, v] of Object.entries(j.coins || {})) { const o = ENG_SUM.get(m); if (!o || o.count !== v.count) ch = true; ENG_SUM.set(m, v); } if (ch) { this._sumAt = Date.now(); this.drawLive(); } }).catch(() => {});
+    api('engine/summary?mints=' + mints.join(',')).then(j => { if (!j || j.error || !j.coins || typeof j.coins !== 'object') throw new Error('engine unavailable');
+      let ch = this._sumErr; this._sumErr = false; for (const [m, v] of Object.entries(j.coins)) { if (!v || typeof v.count !== 'number') continue; const o = ENG_SUM.get(m); if (!o || o.count !== v.count) ch = true; ENG_SUM.set(m, v); } if (ch) { this._sumAt = Date.now(); this.drawLive(); } this.sumNote(); })
+      .catch(() => { this._sumErr = true; this.sumNote(); });
   }
+  sumNote() { const ln = $('#liveNote', this.el); if (!ln) return; let n = $('#engDown', this.el); if (this._sumErr) { if (!n) ln.insertAdjacentHTML('afterend', '<small id="engDown" class="eng-down" role="status"><b>Cycle engine unavailable.</b> Preview counts (x/5) and “Calls counted” can’t load right now, so cards show calls in the feed. Retrying…</small>'); } else if (n) n.remove(); }
   noMatch() { return '<div class="card empty" style="grid-column:1/-1"><b>No coins match “' + esc(this.q) + '”</b>Try a ticker like $' + esc(NAME) + ' or paste a mint address.' + (B58.test(this.q.trim()) ? '<br><a class="btn ghost sm" href="/coin/' + esc(this.q.trim()) + '" data-link>Open ' + esc(short(this.q.trim())) + '</a>' : '') + '</div>'; }
 }
 

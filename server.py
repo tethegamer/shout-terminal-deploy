@@ -312,7 +312,52 @@ def coin_info(mint):
             "created": p.get("pairCreatedAt"), "x": socials.get("twitter"),
             "asOf": time.time(),
         }
-    return cached("coin:" + mint, 4, fetch)
+    def fetch_safe():
+        if os.environ.get("FORCE_DEX_FAIL") == "1":
+            return {"error": "DexScreener HTTP 429"}
+        try:
+            return fetch()
+        except Exception as e:
+            return {"error": "DexScreener error: " + type(e).__name__}
+    return cached("coin:" + mint, 4, fetch_safe)
+
+_meta_cache = {}
+_meta_lock = threading.Lock()
+
+def _feed_meta(mint):
+    with FEED.lock:
+        items = [x for x in FEED.items.values() if x.get("mint") == mint]
+    items.sort(key=lambda x: x.get("called_at") or "", reverse=True)
+    for x in items:
+        if x.get("symbol") or x.get("name"):
+            return {"symbol": x.get("symbol") or "", "name": x.get("name") or "", "image": x.get("image"), "mcap": x.get("mcap_now"), "source": "feed"}
+    return None
+
+def coin_meta(mint):
+    """Name, symbol and image for a coin, independent of DexScreener: cached, then the live feed,
+    then the public pump.fun coin API. Cached for an hour (positive) or 2 minutes (negative)."""
+    now = time.time()
+    with _meta_lock:
+        hit = _meta_cache.get(mint)
+    if hit and now - hit[0] < (3600 if hit[1] else 120):
+        return hit[1] or _feed_meta(mint) or {}
+    fb = _feed_meta(mint)
+    if not fb:
+        try:
+            st, body = http_get(FEED_API + "/coins-v3/" + mint, timeout=8, impersonate=True,
+                                headers={"Origin": "https://pump.fun", "Referer": "https://pump.fun/"})
+            if st == 200:
+                j = json.loads(body) or {}
+                if isinstance(j, dict) and (j.get("symbol") or j.get("name")):
+                    fb = {"symbol": clean_symbol(j.get("symbol")), "name": mask(j.get("name")), "image": j.get("image_uri"),
+                          "mcap": _num(j.get("usd_market_cap")), "source": "pump.fun"}
+        except Exception:
+            pass
+    with _meta_lock:
+        if len(_meta_cache) > 3000:
+            _meta_cache.clear()
+        _meta_cache[mint] = (now, fb)
+    return fb or {}
 
 TF = {"1m": ("minute", 1), "5m": ("minute", 5), "15m": ("minute", 15),
       "1h": ("hour", 1), "4h": ("hour", 4), "1d": ("day", 1)}
@@ -490,10 +535,23 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' 
        "font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; "
        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
 
+_global_hits = {}
 _ip_hits = {}
 _ip_lock = threading.Lock()
 
-def ip_allow(ip, kind, per_min=20):
+GLOBAL_PER_MIN = {"holders": 40, "quote": 60}
+
+def global_allow(kind):
+    now = time.time()
+    with _ip_lock:
+        hits = [t for t in _global_hits.get(kind, []) if now - t < 60]
+        if len(hits) >= GLOBAL_PER_MIN.get(kind, 60):
+            _global_hits[kind] = hits
+            return False
+        hits.append(now); _global_hits[kind] = hits
+        return True
+
+def ip_allow(ip, kind, per_min=12):
     now = time.time(); key = (ip, kind)
     with _ip_lock:
         if len(_ip_hits) > 5000:
@@ -513,8 +571,16 @@ class H(BaseHTTPRequestHandler):
         if os.environ.get("LOG_REQUESTS"): super().log_message(fmt, *a)
 
     def client_ip(self):
-        xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-        return xff or self.client_address[0]
+        # Render appends the real client address as the LAST X-Forwarded-For entry; earlier entries
+        # can be supplied by the client, so never key limits on the first one.
+        parts = [x.strip() for x in (self.headers.get("X-Forwarded-For") or "").split(",") if x.strip()]
+        # Only trust the header when the connection itself comes from a local proxy (as on Render).
+        ip = parts[-1] if parts and self.client_address[0] in ("127.0.0.1", "::1") or (parts and self.client_address[0].startswith(("10.", "172.", "192.168."))) else self.client_address[0]
+        try:
+            import ipaddress
+            return str(ipaddress.ip_address(ip))
+        except ValueError:
+            return self.client_address[0]
 
     def end_headers(self):
         self.send_header("Content-Security-Policy", CSP)
@@ -626,7 +692,7 @@ class H(BaseHTTPRequestHandler):
         m = re.match(r"^/api/engine/(holders|quote)/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
         if m:
             kind, mint = m.group(1), m.group(2)
-            if not ip_allow(self.client_ip(), kind):
+            if not ip_allow(self.client_ip(), kind) or not global_allow(kind):
                 return self.send_json(429, {"error": "rate_limited"})
             if mint != ENGINE.root and mint not in ENGINE.coins:
                 return self.send_json(404, {"error": "not_tracked"})
@@ -635,15 +701,25 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(200, eng.buyback_quote(mint, 0.1), cache="public, max-age=30")
         if path == "/api/events":
             return self.events(clamp_int(q.get("v"), -1, -1, 10**9))
+        m = re.match(r"^/api/coinmeta/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
+        if m:
+            if not ip_allow(self.client_ip(), "meta", 30):
+                return self.send_json(429, {"error": "rate_limited"})
+            return self.send_json(200, dict(coin_meta(m.group(1)), mint=m.group(1)), cache="public, max-age=300")
         m = re.match(r"^/api/coin/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
         if m:
             mint = m.group(1)
             info = coin_info(mint)
             if info.get("error"):
-                li = next((x for x in sorted(FEED.items.values(), key=lambda x: x.get("called_at") or "", reverse=True) if x.get("mint") == mint), None)
-                fb = {"symbol": li.get("symbol"), "name": li.get("name"), "image": li.get("image"), "mcap": li.get("mcap_now")} if li else {}
-                code = 404 if info.get("error") == "not_found" else 503
-                return self.send_json(code, dict(info, fallback=fb))
+                fb = coin_meta(mint)
+                code = 404 if info.get("error") == "not_found" and not fb else 503
+                return self.send_json(code, dict(info, fallback=fb, mint=mint))
+            if not info.get("symbol") or not info.get("name") or not info.get("image"):
+                fb = coin_meta(mint)
+                info = dict(info)
+                for k in ("symbol", "name", "image"):
+                    if not info.get(k) and fb.get(k):
+                        info[k] = fb[k]
             return self.send_json(200, info)
         m = re.match(r"^/api/ohlcv/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
         if m:
