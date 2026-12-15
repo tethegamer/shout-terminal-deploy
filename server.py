@@ -575,7 +575,11 @@ class H(BaseHTTPRequestHandler):
         # can be supplied by the client, so never key limits on the first one.
         parts = [x.strip() for x in (self.headers.get("X-Forwarded-For") or "").split(",") if x.strip()]
         # Only trust the header when the connection itself comes from a local proxy (as on Render).
-        ip = parts[-1] if parts and self.client_address[0] in ("127.0.0.1", "::1") or (parts and self.client_address[0].startswith(("10.", "172.", "192.168."))) else self.client_address[0]
+        # Render sits behind Cloudflare, which overwrites CF-Connecting-IP with the real client address.
+        cf = (self.headers.get("CF-Connecting-IP") or "").strip()
+        peer = self.client_address[0]
+        local = peer in ("127.0.0.1", "::1") or peer.startswith(("10.", "172.", "192.168."))
+        ip = cf or (parts[-1] if parts and local else peer)
         try:
             import ipaddress
             return str(ipaddress.ip_address(ip))
