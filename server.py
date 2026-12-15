@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""SHOUT callout terminal: static app + small read-only API.
+
+No keys, no signing, no on-chain writes. Live data comes from public
+pump.fun pages (platform-wide callouts), DexScreener (price / market cap)
+and GeckoTerminal (candles). Everything is cached in memory.
+"""
+import json, os, re, threading, time, mimetypes, gzip, io, urllib.parse
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
+try:
+    from curl_cffi import requests as cffi
+except Exception:  # pragma: no cover
+    cffi = None
+import urllib.request
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+PUBLIC = os.path.join(ROOT, "public")
+PORT = int(os.environ.get("PORT", "8080"))
+CALLOUT_PAGES = ["https://pump.fun/callouts", "https://pump.fun/"]
+POLL_SECONDS = int(os.environ.get("CALLOUT_POLL_SECONDS", "20"))
+MAX_CALLOUTS = 400
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+B58 = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
+
+def http_get(url, timeout=20, impersonate=False, headers=None):
+    h = {"User-Agent": UA, "Accept": "application/json, text/html;q=0.9"}
+    h.update(headers or {})
+    if cffi is not None:
+        kw = {"impersonate": "chrome"} if impersonate else {"headers": h}
+        r = cffi.get(url, timeout=timeout, **kw)
+        return r.status_code, r.text
+    req = urllib.request.Request(url, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+
+# ---------------------------------------------------------------- cache
+_cache = {}
+_cache_lock = threading.Lock()
+
+def cached(key, ttl, fn):
+    now = time.time()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+    val = fn()
+    with _cache_lock:
+        _cache[key] = (time.time(), val)
+        if len(_cache) > 2000:
+            for k in sorted(_cache, key=lambda k: _cache[k][0])[:500]:
+                _cache.pop(k, None)
+    return val
+
+# ---------------------------------------------------------------- callouts
+class Feed:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items = {}
+        self.version = 0
+        self.fetched_at = None
+        self.ok_at = None
+        self.error = None
+        self.cond = threading.Condition(self.lock)
+
+    def snapshot(self):
+        with self.lock:
+            items = sorted(self.items.values(), key=lambda x: x["called_at"] or "", reverse=True)
+            return {"version": self.version, "fetched_at": self.fetched_at, "ok_at": self.ok_at,
+                    "error": self.error, "items": items}
+
+FEED = Feed()
+
+def _num(v):
+    try:
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+def normalize(o):
+    p = o.get("position") or {}
+    co = p.get("callout") or {}
+    cid = co.get("calloutId")
+    mint = o.get("coinMint")
+    if not cid or not mint or co.get("assetClass") not in (None, "ASSET_CLASS_TOKEN"):
+        return None
+    chain = (o.get("chain") or "solana").lower()
+    thesis = (co.get("thesis") or "").strip()
+    updates = co.get("updates") or []
+    return {
+        "id": cid, "mint": mint, "chain": chain,
+        "name": o.get("coinName") or "", "symbol": o.get("symbol") or "",
+        "image": o.get("coinImage") or None,
+        "mcap_now": _num(o.get("marketCap")),
+        "caller": p.get("userName") or (p.get("walletAddress") or "")[:6],
+        "avatar": p.get("profileImage") or None,
+        "verified": bool(p.get("isVerified")),
+        "followers": p.get("followerCount"),
+        "wallet": p.get("walletAddress"),
+        "called_at": co.get("calloutTimestamp"),
+        "thesis": thesis[:400],
+        "update": (updates[0].get("content") or "")[:280] if updates else "",
+        "called_mcap": _num(co.get("calledOutAtMcap")),
+        "multiple": _num(co.get("multiple")),
+        "max_multiple": _num(co.get("maxMultiplier")),
+        "amount_held": _num(p.get("amountHeld")),
+        "value_usd": _num(p.get("valueUsd")),
+        "bought_usd": _num(p.get("amountBoughtUsd")),
+        "pnl_usd": _num(p.get("pnlUsd")),
+        "pnl_pct": _num(p.get("pnlPercentage")),
+        "likes": co.get("likes") or 0, "views": co.get("viewCount") or 0,
+        "url": "https://pump.fun/callouts/%s/%s" % (mint, cid),
+    }
+
+FLIGHT = re.compile(r'self\.__next_f\.push\(\[1,(".*?")\]\)<\/script>', re.S)
+
+def scrape_callouts(url):
+    status, html = http_get(url, timeout=30, impersonate=True)
+    if status != 200:
+        raise RuntimeError("pump.fun HTTP %s" % status)
+    flight = "".join(json.loads(c) for c in FLIGHT.findall(html))
+    dec = json.JSONDecoder()
+    out = {}
+    for m in re.finditer(r'"coinMint"', flight):
+        s = flight.rfind("{", 0, m.start())
+        try:
+            o, _ = dec.raw_decode(flight, s)
+        except ValueError:
+            continue
+        n = normalize(o) if isinstance(o, dict) else None
+        if n:
+            out[n["id"]] = n
+    return list(out.values())
+
+def poll_once():
+    found, errors = [], []
+    for url in CALLOUT_PAGES:
+        try:
+            found += scrape_callouts(url)
+        except Exception as e:
+            errors.append(str(e)[:160])
+    with FEED.cond:
+        FEED.fetched_at = time.time()
+        changed = False
+        for n in found:
+            old = FEED.items.get(n["id"])
+            if old != n:
+                FEED.items[n["id"]] = n
+                changed = True
+        if len(FEED.items) > MAX_CALLOUTS:
+            keep = sorted(FEED.items.values(), key=lambda x: x["called_at"] or "", reverse=True)[:MAX_CALLOUTS]
+            FEED.items = {x["id"]: x for x in keep}
+        if found:
+            FEED.ok_at = FEED.fetched_at
+            FEED.error = None
+        else:
+            FEED.error = "; ".join(errors) or "no callouts found"
+        if changed:
+            FEED.version += 1
+            FEED.cond.notify_all()
+
+_last_demand = [time.time()]
+
+def poller():
+    while True:
+        # stay quiet when nobody has asked for data in 10 minutes
+        if time.time() - _last_demand[0] < 600 or FEED.ok_at is None:
+            try:
+                poll_once()
+            except Exception as e:
+                FEED.error = str(e)[:160]
+        time.sleep(POLL_SECONDS)
+
+# ---------------------------------------------------------------- market data
+def coin_info(mint):
+    def fetch():
+        st, body = http_get("https://api.dexscreener.com/tokens/v1/solana/" + mint, timeout=15)
+        if st != 200:
+            return {"error": "DexScreener HTTP %s" % st}
+        pairs = json.loads(body) or []
+        pairs = [p for p in pairs if (p.get("baseToken") or {}).get("address") == mint] or pairs
+        if not pairs:
+            return {"error": "not_found"}
+        p = max(pairs, key=lambda p: ((p.get("liquidity") or {}).get("usd") or 0, (p.get("volume") or {}).get("h24") or 0))
+        bt = p.get("baseToken") or {}
+        info = p.get("info") or {}
+        price = _num(p.get("priceUsd"))
+        mcap = _num(p.get("marketCap")) or _num(p.get("fdv"))
+        socials = {s.get("type"): s.get("url") for s in info.get("socials") or []}
+        return {
+            "mint": mint, "name": bt.get("name"), "symbol": bt.get("symbol"),
+            "image": info.get("imageUrl"), "price": price, "mcap": mcap,
+            "supply": (mcap / price) if price and mcap else None,
+            "volume24": _num((p.get("volume") or {}).get("h24")),
+            "change24": _num((p.get("priceChange") or {}).get("h24")),
+            "liquidity": _num((p.get("liquidity") or {}).get("usd")),
+            "pool": p.get("pairAddress"), "dex": p.get("dexId"),
+            "quote": (p.get("quoteToken") or {}).get("symbol"),
+            "created": p.get("pairCreatedAt"), "x": socials.get("twitter"),
+            "asOf": time.time(),
+        }
+    return cached("coin:" + mint, 4, fetch)
+
+TF = {"1m": ("minute", 1), "5m": ("minute", 5), "15m": ("minute", 15),
+      "1h": ("hour", 1), "4h": ("hour", 4), "1d": ("day", 1)}
+
+def ohlcv(pool, tf):
+    frame, agg = TF[tf]
+    def fetch():
+        url = ("https://api.geckoterminal.com/api/v2/networks/solana/pools/%s/ohlcv/%s"
+               "?aggregate=%d&limit=300&currency=usd&token=base" % (pool, frame, agg))
+        st, body = http_get(url, timeout=20, headers={"Accept": "application/json"})
+        if st != 200:
+            return {"error": "GeckoTerminal HTTP %s" % st, "candles": []}
+        rows = ((json.loads(body).get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
+        rows = sorted(rows, key=lambda r: r[0])
+        return {"candles": [[int(r[0]), r[1], r[2], r[3], r[4], r[5]] for r in rows]}
+    return cached("ohlcv:%s:%s" % (pool, tf), 15 if frame == "minute" else 60, fetch)
+
+def sol_price():
+    def fetch():
+        st, body = http_get("https://frontend-api-v3.pump.fun/sol-price", timeout=10)
+        return json.loads(body).get("solPrice") if st == 200 else None
+    return cached("solprice", 60, fetch)
+
+# ---------------------------------------------------------------- image proxy (allowlisted hosts only)
+IMG_HOSTS = ("pump.fun", "mypinata.cloud", "ipfs.io", "dexscreener.com", "uxento.io", "defined.fi",
+             "dweb.link", "nftstorage.link", "arweave.net", "twimg.com", "pinata.cloud", "w3s.link", "irys.xyz")
+_img = {}
+_img_order = []
+_img_lock = threading.Lock()
+_img_bytes = [0]
+
+def fetch_img(u):
+    p = urllib.parse.urlparse(u)
+    host = (p.hostname or "").lower()
+    if p.scheme != "https" or not any(host == h or host.endswith("." + h) for h in IMG_HOSTS):
+        return None
+    with _img_lock:
+        hit = _img.get(u)
+        if hit: return hit
+    if cffi is None: return None
+    cands = [u]
+    m = re.search(r"/ipfs/([A-Za-z0-9]{40,80})", p.path or "")
+    if m:
+        cid = m.group(1)
+        cands = ["https://pump.mypinata.cloud/ipfs/" + cid, u, "https://gateway.pinata.cloud/ipfs/" + cid]
+    val = None
+    for cu in cands:
+        try:
+            r = cffi.get(cu, impersonate="chrome", timeout=10)
+        except Exception:
+            continue
+        ctype = (r.headers.get("content-type") or "").split(";")[0].strip()
+        body = r.content
+        if r.status_code == 200 and ctype.startswith("image/") and ctype != "image/svg+xml" and len(body) <= 2_500_000:
+            val = (ctype, body)
+            break
+    if not val:
+        return None
+    with _img_lock:
+        _img[u] = val; _img_order.append(u); _img_bytes[0] += len(body)
+        while _img_bytes[0] > 40_000_000 and _img_order:
+            old = _img_order.pop(0); v = _img.pop(old, None)
+            if v: _img_bytes[0] -= len(v[1])
+    return val
+
+# ---------------------------------------------------------------- launch (prepare only)
+X_RE = re.compile(r"^(?:https?://)?(?:www\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/?$|^@?([A-Za-z0-9_]{1,15})$")
+
+def prepare_launch(d, brand):
+    errs = {}
+    name = (d.get("name") or "").strip()
+    ticker = (d.get("ticker") or "").strip().lstrip("$").upper()
+    desc = (d.get("description") or "").strip()
+    xin = (d.get("x") or "").strip()
+    img = d.get("image") or {}
+    if not name: errs["name"] = "Name is required."
+    elif len(name.encode()) > 32: errs["name"] = "Name must be 32 bytes or less."
+    if not ticker: errs["ticker"] = "Ticker is required."
+    elif not re.fullmatch(r"[A-Z0-9]{1,10}", ticker): errs["ticker"] = "Use 1-10 letters or numbers."
+    if len(desc) > 500: errs["description"] = "Keep the description under 500 characters."
+    handle = None
+    if xin:
+        m = X_RE.match(xin)
+        if not m: errs["x"] = "Use an X profile link like https://x.com/handle."
+        else: handle = m.group(1) or m.group(2)
+    if img.get("type") not in ("image/png", "image/jpeg", "image/webp"):
+        errs["image"] = "Upload a PNG, JPEG or WebP image."
+    elif not isinstance(img.get("size"), int) or img["size"] <= 0 or img["size"] > 2 * 1024 * 1024:
+        errs["image"] = "Image must be 2 MiB or smaller."
+    dev = d.get("devBuy")
+    dev_sol = 0.0
+    if dev not in (None, ""):
+        try:
+            dev_sol = float(dev)
+            if dev_sol < 0 or dev_sol > 50: errs["devBuy"] = "Dev buy must be between 0 and 50 SOL."
+        except (TypeError, ValueError):
+            errs["devBuy"] = "Dev buy must be a number."
+    if errs:
+        return 400, {"ok": False, "errors": errs}
+    return 200, {"ok": True, "live": False, "submitted": False, "prepared": {
+        "name": name, "ticker": ticker, "description": desc,
+        "x": ("https://x.com/" + handle) if handle else None,
+        "image": {"type": img.get("type"), "size": img.get("size")},
+        "devBuySol": dev_sol, "pairWith": "$" + brand,
+        "cycle": {"calls": 5, "buybacks": 2, "rewardShare": 0.4, "burnShare": 0.4},
+        "wallet": d.get("wallet") or None,
+    }, "message": "Prepared only. Launching is not live: nothing was signed, sent on-chain or charged."}
+
+# ---------------------------------------------------------------- http
+SPA_ROUTES = re.compile(r"^/(coins|coin/[A-Za-z0-9_-]{1,64}|launch|how-it-works)?/?$")
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "shout"
+
+    def log_message(self, fmt, *a):
+        if os.environ.get("LOG_REQUESTS"): super().log_message(fmt, *a)
+
+    def send_json(self, code, obj, cache="no-store"):
+        body = json.dumps(obj, separators=(",", ":")).encode()
+        gz = "gzip" in (self.headers.get("Accept-Encoding") or "") and len(body) > 1200
+        if gz: body = gzip.compress(body, 5)
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", cache)
+        if gz: self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_file(self, path, cache):
+        ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        if path.endswith(".js"): ctype = "text/javascript"
+        with open(path, "rb") as f: body = f.read()
+        gz = ctype.startswith(("text/", "image/svg", "application/json")) and "gzip" in (self.headers.get("Accept-Encoding") or "")
+        if gz: body = gzip.compress(body, 6)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""))
+        self.send_header("Cache-Control", cache)
+        if gz: self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command != "HEAD": self.wfile.write(body)
+
+    def do_HEAD(self): self.do_GET()
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        q = dict(urllib.parse.parse_qsl(u.query))
+        path = u.path
+        try:
+            if path.startswith("/api/"):
+                _last_demand[0] = time.time()
+                return self.api(path, q)
+            if SPA_ROUTES.match(path):
+                return self.send_file(os.path.join(PUBLIC, "index.html"), "no-cache")
+            fp = os.path.normpath(os.path.join(PUBLIC, path.lstrip("/")))
+            if fp.startswith(PUBLIC + os.sep) and os.path.isfile(fp):
+                return self.send_file(fp, "no-cache")
+            if "." not in path.rsplit("/", 1)[-1]:
+                return self.send_file(os.path.join(PUBLIC, "index.html"), "no-cache")
+            return self.send_json(404, {"error": "not_found"})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            try: self.send_json(500, {"error": "server_error", "detail": str(e)[:200]})
+            except Exception: pass
+
+    def api(self, path, q):
+        if path == "/api/health":
+            return self.send_json(200, {"ok": True, "callouts": len(FEED.items), "ok_at": FEED.ok_at})
+        if path == "/api/callouts":
+            snap = FEED.snapshot()
+            items = snap["items"]
+            if q.get("mint"): items = [x for x in items if x["mint"] == q["mint"]]
+            if q.get("chain"): items = [x for x in items if x["chain"] == q["chain"]]
+            snap["items"] = items[: int(q.get("take", "120"))]
+            snap["live"] = snap["ok_at"] is not None and time.time() - snap["ok_at"] < 300
+            snap["source"] = "pump.fun"
+            return self.send_json(200, snap)
+        if path == "/api/events":
+            return self.events(int(q.get("v", "-1")))
+        m = re.match(r"^/api/coin/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
+        if m:
+            info = coin_info(m.group(1))
+            return self.send_json(404 if info.get("error") == "not_found" else 200, info)
+        m = re.match(r"^/api/ohlcv/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
+        if m:
+            tf = q.get("tf", "1m")
+            if tf not in TF: return self.send_json(400, {"error": "bad_tf"})
+            return self.send_json(200, ohlcv(m.group(1), tf))
+        if path == "/api/img":
+            try:
+                v = fetch_img(q.get("u", ""))
+            except Exception:
+                v = None
+            if not v:
+                return self.send_json(404, {"error": "image_unavailable"}, cache="public, max-age=300")
+            self.send_response(200)
+            self.send_header("Content-Type", v[0])
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.send_header("Content-Length", str(len(v[1])))
+            self.end_headers()
+            if self.command != "HEAD": self.wfile.write(v[1])
+            return
+        if path == "/api/sol-price":
+            return self.send_json(200, {"solPrice": sol_price()})
+        return self.send_json(404, {"error": "not_found"})
+
+    def events(self, seen):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        self.close_connection = True
+        start = time.time()
+        try:
+            self.wfile.write(b"retry: 3000\n\n"); self.wfile.flush()
+            while time.time() - start < 240:
+                with FEED.cond:
+                    if FEED.version == seen:
+                        FEED.cond.wait(15)
+                    v = FEED.version
+                _last_demand[0] = time.time()
+                if v != seen:
+                    seen = v
+                    self.wfile.write(("event: callouts\ndata: %d\n\n" % v).encode())
+                else:
+                    self.wfile.write(b": ping\n\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
+    def do_POST(self):
+        u = urllib.parse.urlparse(self.path)
+        if u.path != "/api/launch/prepare":
+            return self.send_json(404, {"error": "not_found"})
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 20000:
+            return self.send_json(413, {"error": "too_large"})
+        try:
+            d = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            return self.send_json(400, {"ok": False, "errors": {"form": "Bad JSON"}})
+        brand = re.sub(r"[^A-Za-z0-9]", "", str(d.get("brand") or "SHOUT"))[:16] or "SHOUT"
+        code, body = prepare_launch(d, brand)
+        return self.send_json(code, body)
+
+def main():
+    threading.Thread(target=poller, daemon=True).start()
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), H)
+    srv.daemon_threads = True
+    print("SHOUT listening on", PORT, flush=True)
+    srv.serve_forever()
+
+if __name__ == "__main__":
+    main()

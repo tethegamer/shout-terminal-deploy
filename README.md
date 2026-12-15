@@ -1,0 +1,16 @@
+# SHOUT — pump.fun callout terminal
+
+Same system as a five-call callout terminal: every five pump.fun callouts for a coin queue two buybacks — one pays callers, one burns.
+
+**Rename:** edit `public/brand.js` (`name`). Everything (wordmark, $TICKER, titles, copy, launch pairing) derives from it. Optional `ca` and `x` fill the contract chip and X link at launch.
+
+## What is live vs demo
+- **Live:** platform-wide pump.fun callouts (scraped from pump.fun's public pages every 20s, pushed to browsers over SSE), coin market data (DexScreener), candles (GeckoTerminal), SOL price (pump.fun).
+- **Demo (labelled in the UI):** the $SHOUT terminal stats, chart, callout feed and cycle history, and the "Launched on SHOUT" coins. No token exists yet.
+- **Launch:** validates and prepares only (`POST /api/launch/prepare`). Nothing is signed, sent on-chain or charged. No keys anywhere.
+
+## Run
+```
+pip install -r requirements.txt
+PORT=8080 python3 server.py
+```
