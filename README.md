@@ -1,6 +1,6 @@
 # SHOUT — pump.fun callout terminal
 
-Same system as a five-call callout terminal: every five pump.fun callouts for a coin queue two buybacks — one pays callers, one burns.
+Pump.fun callout terminal: every 5th pump.fun callout for a coin triggers a buy & burn of that coin and a SOL payout to holders from creator fees (dry run until launch; see Cycle engine below).
 
 **Rename:** edit `public/brand.js` (`name`). Everything (wordmark, $TICKER, titles, copy, launch pairing) derives from it. Optional `ca` and `x` fill the contract chip and X link at launch.
 
