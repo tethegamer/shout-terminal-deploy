@@ -283,12 +283,13 @@ function liveCoins() {
 }
 
 function fillGaps(rows, sec, max = 600) {
-  const out = [];
-  for (const r of rows) {
-    const prev = out[out.length - 1];
-    if (prev) { let t = prev[0] + sec; let guard = 0; while (t < r[0] && guard++ < max) { const c = prev[4]; out.push([t, c, c, c, c, 0]); t += sec; } }
-    out.push(r.slice());
-  }
+  if (!rows.length) return [];
+  const end = Math.max(rows[rows.length - 1][0], Math.floor(Date.now() / 1000 / sec) * sec);
+  const start = end - (max - 1) * sec;
+  const out = []; let prev = null;
+  for (const r of rows) { if (r[0] < start) { prev = r; continue; } if (!out.length && prev) { const c = prev[4]; for (let t = start; t < r[0]; t += sec) out.push([t, c, c, c, c, 0]); } const p = out[out.length - 1]; if (p) { const c = p[4]; for (let t = p[0] + sec; t < r[0]; t += sec) out.push([t, c, c, c, c, 0]); } out.push(r.slice()); }
+  if (!out.length && prev) { const c = prev[4]; out.push([end, c, c, c, c, 0]); }
+  const last = out[out.length - 1]; if (last) { const c = last[4]; for (let t = last[0] + sec; t <= end; t += sec) out.push([t, c, c, c, c, 0]); }
   return out.slice(-max);
 }
 // ------------------------------------------------------------------ chart
@@ -512,14 +513,13 @@ class CoinView {
   async loadChart(force) {
     const c = this.c, tf = this.tf;
     if (c.demo) { c._candles = c._candles || {}; if (!c._candles[tf] || force) c._candles[tf] = demoCandles(c, tf); this.data = c._candles[tf]; this.pushChart(); return; }
-    if (!c.pool) { this.chart.setState(c.loadErr || 'Loading chart…', !!c.loadErr); return; }
-    if (tf === '1s') { this.data = this.ticks; this.chart.setState(this.ticks.length ? '' : 'Collecting live ticks…'); this.pushChart(); return; }
     this.chart.setState(this.data && this.data.length ? '' : 'Loading chart…');
     try {
-      const j = await api('ohlcv/' + c.pool + '?tf=' + tf);
+      const j = await api('ohlcv/' + c.mint + '?tf=' + tf + (c.pool ? '&pool=' + c.pool : ''));
       if (tf !== this.tf) return;
       if (j.error && !(j.candles || []).length) throw new Error(j.error);
-      this.data = fillGaps(j.candles || [], TFS[tf]); this.lastOhlcv = Date.now();
+      this.data = fillGaps(j.candles || [], TFS[tf], tf === '1s' ? 300 : 600); this.lastOhlcv = Date.now();
+      const src = $('#chSrc', this.el); if (src) src.textContent = (j.source || 'pump.fun') + ' candles' + (j.stale ? ' · cached' : '');
       if (!this.data.length) this.chart.setState('No trades in this range yet');
       else this.chart.setState('');
       this.pushChart(!force && this._keep === tf); this._keep = tf;
@@ -538,27 +538,29 @@ class CoinView {
     const c = this.c;
     try {
       const j = await api('coin/' + c.mint);
-      Object.assign(c, { name: j.name, symbol: j.symbol, image: j.image, price: j.price, mcap: j.mcap, supply: j.supply, volume24: j.volume24, change: j.change24, pool: j.pool, dex: j.dex });
+      Object.assign(c, { name: j.name, symbol: j.symbol, image: j.image, price: j.price, mcap: j.mcap, supply: j.supply || (/pump$/.test(c.mint) ? 1e9 : null), volume24: j.volume24, change: j.change24, pool: j.pool, dex: j.dex });
       c.loadErr = null;
       if (first || !this._shown) { this._shown = true; this.renderHero(); const bb = $('#buyBtn', this.el); if (bb) bb.innerHTML = 'Buy $' + esc(c.symbol || '') + ' ' + I.ext; const tb = $('#feedCard [data-tab=coin]', this.el); if (tb) tb.innerHTML = '$' + esc(c.symbol || 'coin') + ' calls <span class="tag live">live</span>'; document.title = '$' + (c.symbol || '') + ' · ' + NAME; this.loadChart(); if (!c.supply) $('#modeBtns [data-mode=mcap]', this.el).disabled = true; }
       // live ticks for 1s & last-candle updates
       if (c.price) {
-        const t = Math.floor(Date.now() / 1000); const L = this.ticks[this.ticks.length - 1];
-        if (!L || t - L[0] >= 1) this.ticks.push([t, L ? L[4] : c.price, Math.max(c.price, L ? L[4] : c.price), Math.min(c.price, L ? L[4] : c.price), c.price, 0]);
-        if (this.ticks.length > 900) this.ticks.shift();
-        if (this.tf === '1s') { this.data = this.ticks; this.chart.setState(''); this.pushChart(true); }
+        if (false) {}
         else if (this.data && this.data.length) {
           const last = this.data[this.data.length - 1]; last[4] = c.price; last[2] = Math.max(last[2], c.price); last[3] = Math.min(last[3], c.price); this.pushChart(true);
-          if (Date.now() - (this.lastOhlcv || 0) > (TFS[this.tf] <= 900 ? 20000 : 60000)) this.loadChart();
+          if (Date.now() - (this.lastOhlcv || 0) > (this.tf === '1s' ? 3000 : TFS[this.tf] <= 300 ? 10000 : 45000)) this.loadChart();
         }
       }
       this.updateHead();
     } catch (e) {
-      if (first || !c.pool) {
-        c.loadErr = e.status === 404 ? 'No trading pair found for this mint yet.' : 'Market data unavailable (' + e.message + ').';
-        this.chart.setState(c.loadErr, true); this.renderHero();
-        $('#hMc', this.el).textContent = '—';
-      }
+      if (first || !this._shown) {
+        this._shown = true;
+        c.loadErr = e.status === 404 ? 'DexScreener has no pair for this mint yet.' : 'Market data unavailable (' + e.message + ').';
+        const li = Live.items.find(x => x.mint === c.mint);
+        if (li) { c.symbol = c.symbol || li.symbol; c.name = c.name || li.name; c.image = c.image || li.image; c.mcap = li.mcap_now; }
+        if (/pump$/.test(c.mint)) c.supply = c.supply || 1e9;
+        if (c.mcap && c.supply) c.price = c.mcap / c.supply;
+        this.renderHero(); this.updateHead(); this.loadChart();
+        const bb = $('#buyBtn', this.el); if (bb) bb.innerHTML = 'Buy ' + (c.symbol ? '$' + esc(c.symbol) : 'on pump.fun') + ' ' + I.ext;
+      } else if (Date.now() - (this.lastOhlcv || 0) > 15000) this.loadChart();
     }
   }
   updateHead() {

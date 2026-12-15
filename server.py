@@ -250,19 +250,59 @@ def coin_info(mint):
 
 TF = {"1m": ("minute", 1), "5m": ("minute", 5), "15m": ("minute", 15),
       "1h": ("hour", 1), "4h": ("hour", 4), "1d": ("day", 1)}
+PUMP_TF = ("1s", "1m", "5m", "15m", "1h", "4h", "1d")
+SOL_CHAIN = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+_stale = {}
 
-def ohlcv(pool, tf):
+def ohlcv_pump(mint, tf):
+    st, body = http_get("%s/candles/%s/%s?res=%s" % (FEED_API, SOL_CHAIN, mint, tf), timeout=15,
+                        headers={"Origin": "https://pump.fun", "Referer": "https://pump.fun/"})
+    if st != 200:
+        raise RuntimeError("pump.fun candles HTTP %s" % st)
+    rows = json.loads(body).get("candles") or []
+    out = []
+    for c in rows:
+        try:
+            out.append([int(c["openTimeMs"]) // 1000, float(c["open"]), float(c["high"]), float(c["low"]),
+                        float(c["close"]), float(c.get("volumeUsd") or 0)])
+        except (KeyError, TypeError, ValueError):
+            continue
+    out.sort(key=lambda r: r[0])
+    return out
+
+def ohlcv_gecko(pool, tf):
     frame, agg = TF[tf]
+    url = ("https://api.geckoterminal.com/api/v2/networks/solana/pools/%s/ohlcv/%s"
+           "?aggregate=%d&limit=300&currency=usd&token=base" % (pool, frame, agg))
+    st, body = http_get(url, timeout=20, headers={"Accept": "application/json"})
+    if st != 200:
+        raise RuntimeError("GeckoTerminal HTTP %s" % st)
+    rows = ((json.loads(body).get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
+    return [[int(r[0]), r[1], r[2], r[3], r[4], r[5]] for r in sorted(rows, key=lambda r: r[0])]
+
+def ohlcv(mint, tf, pool=None):
+    key = "ohlcv:%s:%s" % (mint, tf)
+    ttl = 2 if tf == "1s" else 8 if tf in ("1m", "5m") else 30
     def fetch():
-        url = ("https://api.geckoterminal.com/api/v2/networks/solana/pools/%s/ohlcv/%s"
-               "?aggregate=%d&limit=300&currency=usd&token=base" % (pool, frame, agg))
-        st, body = http_get(url, timeout=20, headers={"Accept": "application/json"})
-        if st != 200:
-            return {"error": "GeckoTerminal HTTP %s" % st, "candles": []}
-        rows = ((json.loads(body).get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
-        rows = sorted(rows, key=lambda r: r[0])
-        return {"candles": [[int(r[0]), r[1], r[2], r[3], r[4], r[5]] for r in rows]}
-    return cached("ohlcv:%s:%s" % (pool, tf), 15 if frame == "minute" else 60, fetch)
+        errs = []
+        try:
+            c = ohlcv_pump(mint, tf)
+            if c:
+                return {"candles": c, "source": "pump.fun"}
+        except Exception as e:
+            errs.append(str(e)[:120])
+        if pool and B58.match(pool) and tf in TF:
+            try:
+                return {"candles": ohlcv_gecko(pool, tf), "source": "GeckoTerminal"}
+            except Exception as e:
+                errs.append(str(e)[:120])
+        return {"candles": [], "error": "; ".join(errs) or "no candles"}
+    res = cached(key, ttl, fetch)
+    if res.get("candles"):
+        _stale[key] = res
+    elif key in _stale:
+        res = dict(_stale[key], stale=True)
+    return res
 
 def sol_price():
     def fetch():
@@ -437,8 +477,8 @@ class H(BaseHTTPRequestHandler):
         m = re.match(r"^/api/ohlcv/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
         if m:
             tf = q.get("tf", "1m")
-            if tf not in TF: return self.send_json(400, {"error": "bad_tf"})
-            return self.send_json(200, ohlcv(m.group(1), tf))
+            if tf not in PUMP_TF: return self.send_json(400, {"error": "bad_tf"})
+            return self.send_json(200, ohlcv(m.group(1), tf, q.get("pool")))
         if path == "/api/img":
             try:
                 v = fetch_img(q.get("u", ""))
