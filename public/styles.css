@@ -1,7 +1,7 @@
 :root{
-  --bg:#faf9f5;--card:#fff;--card2:#fdfcf8;--ink:#16171a;--ink2:#3c3d42;--mute:#76766f;--faint:#a3a29b;
+  --bg:#faf9f5;--card:#fff;--card2:#fdfcf8;--ink:#16171a;--ink2:#3c3d42;--mute:#5c5c55;--faint:#6b6b64;
   --line:#e9e7df;--line2:#f1efe8;--accent:#007959;--accent2:#00a173;--mint:#5ad593;--mint-d:#2fb873;--mint-bg:#e6f6ed;
-  --red:#e0383e;--red-bg:#fdecec;--green:#08a05c;--green-bg:#e4f5ec;--amber:#c27c0e;
+  --red:#c0171e;--red-bg:#fdecec;--green:#04753f;--green-bg:#e4f5ec;--amber:#c27c0e;
   --r:16px;--r-s:10px;--sh:0 1px 2px rgba(20,20,10,.04),0 2px 10px rgba(20,20,10,.04);
   --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
   --sans:'Manrope',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
@@ -396,9 +396,11 @@ table.tbl{width:100%;border-collapse:collapse;min-width:820px;font-size:13px}
   .modal-bg{padding:0;place-items:end center}
   .modal{border-radius:20px 20px 0 0;max-height:92vh;width:100%}
 }
+@media (max-width:420px){
+  .top-actions .btn.mint span{display:none}
+  .top-actions .btn.mint{width:44px;padding:0}
+}
 @media (max-width:380px){
-  .btn.mint span{display:none}
-  .btn.mint{width:38px;padding:0}
   .tabs a,.tabs button{font-size:12.5px;padding:7px 6px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
@@ -428,3 +430,94 @@ svg.px rect{stroke:none}
 .coin-mini .mt-wrap .mt{width:16px;height:16px}
 .sec-title{flex-wrap:wrap}
 @media (max-width:760px){.sec-title small{flex-basis:100%;font-size:12px}}
+
+/* ---- review round 2 ---- */
+.ca-chip .soon{font-size:11px;font-weight:700;color:var(--mute);background:#f1f0ea;border-radius:7px;padding:3px 7px}
+.x-link[hidden]{display:none}
+.cyc-row .r{color:#1b6a47}
+.tbl .o{color:#b43a09}
+.page-head .tools{flex-wrap:wrap}
+.search{min-width:0}
+.coin-card .bottom span{white-space:nowrap}
+.coin-card .bottom>div{min-width:0}
+.pair-box .lock{font-size:16px}
+.fee-box,.fund-box{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:12.5px;background:#fcfbf8}
+.fee-box p,.fund-box p{margin:6px 0 0;color:var(--ink2);font-size:12.5px}
+.fund-box .now{color:#6b4e12;font-weight:600}
+.pair-box{color:#0b5e40}
+.tok h1{word-break:normal;overflow-wrap:normal;white-space:nowrap}
+.tok h1 .wave{flex:none}
+.tok-art,.tok-img,.tok .imgor{flex:none}
+
+@media (max-width:760px){
+  /* stacked cycle history */
+  .table-scroll{overflow:visible}
+  table.tbl.stack{min-width:0;display:block}
+  .tbl.stack thead{display:none}
+  .tbl.stack tbody{display:block}
+  .tbl.stack tr{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px;padding:12px 16px;border-bottom:1px solid var(--line2)}
+  .tbl.stack tr:last-child{border-bottom:0}
+  .tbl.stack td{display:block;padding:0;border:0;white-space:normal;text-align:left!important}
+  .tbl.stack td::before{content:attr(data-l);display:block;font-size:11px;color:var(--mute);font-weight:600;font-family:var(--sans)}
+  .tbl.stack td:first-child{grid-column:1/-1}
+  .tbl.stack td:first-child::before{display:none}
+  .tbl.stack td.rc{grid-column:1/-1}
+  /* chart toolbar wraps inside card */
+  .chart-tools{flex-wrap:wrap;overflow:visible;gap:6px 4px;padding:8px 8px 4px}
+  #tfBtns{flex:1 1 100%;display:flex}
+  #tfBtns button{flex:1;min-width:0;padding:4px 0;text-align:center}
+  .chart-tools .spacer{flex:1}
+  .seg-btns button{min-height:44px}
+  .chart-tools .tb{width:44px;height:44px}
+  .chart-tools .vline{display:none}
+  /* touch targets */
+  .logo{min-height:44px;min-width:44px}
+  .tabs a,.tabs button{min-height:44px;display:inline-flex;align-items:center;gap:6px}
+  .icon-btn{width:44px;height:44px;display:inline-grid;place-items:center}
+  .top-actions .btn.mint,.wallet-btn{height:44px}
+  .wallet-btn{width:44px}
+  .wallet-btn.connected{width:auto}
+  .preview-bar .x{width:44px;height:44px;margin:-12px -10px -12px auto;flex:none}
+  .tok .sub button,.progress h3 button,.co .ext,.cycles-head button{min-width:44px;min-height:44px;display:inline-grid;place-items:center}
+  .tok .sub button{margin:-14px -8px -14px 0}
+  .progress h3 button{margin:-14px -10px -14px auto}
+  .co .ext{margin:-14px -10px -14px 0}
+  .feed-head .acts button{width:44px;height:44px}
+  .feed-tabs button{min-height:44px}
+  .feed-filter{margin-bottom:0}
+  .feed-filter label{min-height:44px}
+  .feed-filter input[type=checkbox]{appearance:none;-webkit-appearance:none;width:44px;height:44px;margin:0 -14px 0 -12px;display:grid;place-items:center;cursor:pointer;background:none;border:0}
+  .feed-filter input[type=checkbox]::before{content:"";width:18px;height:18px;border:1.5px solid #6b6a63;border-radius:5px;background:#fff center/12px no-repeat}
+  .feed-filter input[type=checkbox]:checked::before{background-color:var(--accent);border-color:var(--accent);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E")}
+  .feed-filter input[type=checkbox]:focus-visible::before{box-shadow:0 0 0 3px rgba(0,121,89,.25)}
+  .modal-h .close{width:44px;height:44px;margin-right:-10px}
+  .search{height:44px}.search input{min-height:42px}
+  .select select{height:44px}.select svg{top:14px}
+  .btn.sm{min-height:44px}
+  .pill-link{min-height:44px;display:inline-flex;align-items:center}
+  .crumbs a{min-height:44px;display:inline-flex;align-items:center}
+  a.coin-mini{padding:14px 4px;margin:-14px -4px}
+  .ca-chip button,.sec-title a{min-height:44px}
+  .drop,.wallet-opt{min-height:44px}
+}
+@media (max-width:560px){
+  .page-head .tools{flex-direction:column;align-items:stretch;gap:8px}
+  .page-head .tools .search,.page-head .tools .select{width:100%;flex:none}
+  .page-head .tools .select select{width:100%}
+}
+@media (max-width:420px){
+  .tok{flex-direction:column;align-items:flex-start;gap:10px}
+  .tok h1{font-size:30px}
+  .coin-card .bottom{grid-template-columns:auto auto auto;gap:6px 12px}
+  .coin-card .bottom>div:last-child{grid-column:1/-1}
+}
+@media (max-width:760px){
+  .btn{min-height:44px}
+  .btn.wide,.chart-head .buy .btn{min-height:44px}
+  .field input,.field textarea{min-height:44px}
+  .search input{min-height:44px;height:44px}
+  .search{min-height:44px;height:auto}
+  #modeBtns button{min-width:44px}
+  #tfBtns{gap:0}
+  .chart-tools{padding:6px 4px 4px}
+}

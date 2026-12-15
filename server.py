@@ -5,7 +5,7 @@ No keys, no signing, no on-chain writes. Live data comes from public
 pump.fun pages (platform-wide callouts), DexScreener (price / market cap)
 and GeckoTerminal (candles). Everything is cached in memory.
 """
-import json, os, re, threading, time, mimetypes, gzip, io, urllib.parse
+import json, math, os, re, threading, time, mimetypes, gzip, io, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 try:
@@ -22,6 +22,13 @@ POLL_SECONDS = int(os.environ.get("CALLOUT_POLL_SECONDS", "20"))
 FAST_POLL = float(os.environ.get("CALLOUT_FAST_POLL", "4"))
 MAX_CALLOUTS = 400
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+def _brand():
+    try:
+        m = re.search(r'name:\s*"([A-Za-z0-9]{1,16})"', open(os.path.join(PUBLIC, "brand.js")).read())
+        return m.group(1) if m else "SHOUT"
+    except OSError:
+        return "SHOUT"
+BRAND = _brand()
 B58 = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 
 def http_get(url, timeout=20, impersonate=False, headers=None):
@@ -55,6 +62,27 @@ def cached(key, ttl, fn):
             for k in sorted(_cache, key=lambda k: _cache[k][0])[:500]:
                 _cache.pop(k, None)
     return val
+
+# ---------------------------------------------------------------- text filter
+_FOLD = str.maketrans({"@": "a", "4": "a", "0": "o", "1": "i", "!": "i", "|": "i", "3": "e", "$": "s", "5": "s", "7": "t", "+": "t"})
+_BAD_SUB = [r"n+[i1]+g+[ae3]+r*s?", r"n+[i1]+gg", r"f+[a4]+gg?[o0]+t+s?", r"k[i1]ke+s?", r"ch[i1]nks?", r"wetbacks?", r"tr[a4]nn(?:y|ies)", r"retards?",
+            r"fuck\w*", r"sh[i1]t\w*", r"b[i1]tch\w*", r"p[u]ssy", r"pussies", r"asshole\w*", r"bastards?", r"wh[o0]res?", r"sluts?", r"cocksuck\w*", r"motherfuck\w*", r"d[i1]ldos?", r"jerk\s?off", r"hitler"]
+_BAD_WORD = [r"cunts?", r"rape[sd]?", r"rapist", r"nazis?", r"sp[i1]cs?", r"fags?", r"coons?", r"gooks?", r"dicks?", r"cocks?", r"cum", r"ass", r"piss\w*", r"damn", r"tits?", r"twats?", r"wanks?\w*", r"porn\w*", r"kys"]
+_BAD_RE = re.compile("(?:" + "|".join(_BAD_SUB) + r")|(?<![a-z0-9])(?:" + "|".join(_BAD_WORD) + r")(?![a-z0-9])", re.I)
+
+def mask(text):
+    if not text or not isinstance(text, str):
+        return text
+    folded = text.translate(_FOLD)
+    out = list(text)
+    for m in _BAD_RE.finditer(folded):
+        a, b = m.span()
+        for i in range(a + 1, b):
+            if not out[i].isspace(): out[i] = "*"
+    return "".join(out)
+
+def clean_symbol(v):
+    return mask((v or "").lstrip("$ ").strip())
 
 # ---------------------------------------------------------------- callouts
 class Feed:
@@ -91,21 +119,21 @@ def normalize(o):
     chain = (o.get("chain") or co.get("chain") or ("evm" if co.get("evmChain") else "solana")).lower()
     if chain == "solana" and not B58.match(mint):
         chain = "evm"
-    thesis = (co.get("thesis") or "").strip()
+    thesis = mask((co.get("thesis") or "").strip())
     updates = co.get("updates") or []
     return {
         "id": cid, "mint": mint, "chain": chain,
-        "name": o.get("coinName") or "", "symbol": o.get("symbol") or "",
+        "name": mask(o.get("coinName") or ""), "symbol": clean_symbol(o.get("symbol")),
         "image": o.get("coinImage") or None,
         "mcap_now": _num(o.get("marketCap")),
-        "caller": p.get("userName") or (p.get("walletAddress") or "")[:6],
+        "caller": mask(p.get("userName") or (p.get("walletAddress") or "")[:6]),
         "avatar": p.get("profileImage") or None,
         "verified": bool(p.get("isVerified")),
         "followers": p.get("followerCount"),
         "wallet": p.get("walletAddress"),
         "called_at": co.get("calloutTimestamp"),
         "thesis": thesis[:400],
-        "update": (updates[0].get("content") or "")[:280] if updates else "",
+        "update": mask((updates[0].get("content") or "")[:280]) if updates else "",
         "called_mcap": _num(co.get("calledOutAtMcap")),
         "multiple": _num(co.get("multiple")),
         "max_multiple": _num(co.get("maxMultiplier")),
@@ -235,7 +263,7 @@ def coin_info(mint):
         mcap = _num(p.get("marketCap")) or _num(p.get("fdv"))
         socials = {s.get("type"): s.get("url") for s in info.get("socials") or []}
         return {
-            "mint": mint, "name": bt.get("name"), "symbol": bt.get("symbol"),
+            "mint": mint, "name": mask(bt.get("name")), "symbol": clean_symbol(bt.get("symbol")),
             "image": info.get("imageUrl"), "price": price, "mcap": mcap,
             "supply": (mcap / price) if price and mcap else None,
             "volume24": _num((p.get("volume") or {}).get("h24")),
@@ -335,7 +363,7 @@ def fetch_img(u):
     val = None
     for cu in cands:
         try:
-            r = cffi.get(cu, impersonate="chrome", timeout=10)
+            r = cffi.get(cu, impersonate="chrome", timeout=10, allow_redirects=False)
         except Exception:
             continue
         ctype = (r.headers.get("content-type") or "").split(";")[0].strip()
@@ -355,13 +383,17 @@ def fetch_img(u):
 # ---------------------------------------------------------------- launch (prepare only)
 X_RE = re.compile(r"^(?:https?://)?(?:www\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/?$|^@?([A-Za-z0-9_]{1,15})$")
 
-def prepare_launch(d, brand):
+def prepare_launch(d, brand=None):
+    brand = BRAND
     errs = {}
-    name = (d.get("name") or "").strip()
-    ticker = (d.get("ticker") or "").strip().lstrip("$").upper()
-    desc = (d.get("description") or "").strip()
-    xin = (d.get("x") or "").strip()
-    img = d.get("image") or {}
+    def sv(k):
+        v = d.get(k)
+        return v if isinstance(v, str) else ""
+    name = sv("name").strip()
+    ticker = sv("ticker").strip().lstrip("$").upper()
+    desc = sv("description").strip()
+    xin = sv("x").strip()
+    img = d.get("image") if isinstance(d.get("image"), dict) else {}
     if not name: errs["name"] = "Name is required."
     elif len(name.encode()) > 32: errs["name"] = "Name must be 32 bytes or less."
     if not ticker: errs["ticker"] = "Ticker is required."
@@ -381,8 +413,8 @@ def prepare_launch(d, brand):
     if dev not in (None, ""):
         try:
             dev_sol = float(dev)
-            if dev_sol < 0 or dev_sol > 50: errs["devBuy"] = "Dev buy must be between 0 and 50 SOL."
-        except (TypeError, ValueError):
+            if not math.isfinite(dev_sol) or dev_sol < 0 or dev_sol > 50: errs["devBuy"] = "Dev buy must be between 0 and 50 SOL."
+        except (TypeError, ValueError, OverflowError):
             errs["devBuy"] = "Dev buy must be a number."
     if errs:
         return 400, {"ok": False, "errors": errs}
@@ -392,11 +424,22 @@ def prepare_launch(d, brand):
         "image": {"type": img.get("type"), "size": img.get("size")},
         "devBuySol": dev_sol, "pairWith": "$" + brand,
         "cycle": {"calls": 5, "buybacks": 2, "rewardShare": 0.4, "burnShare": 0.4},
-        "wallet": d.get("wallet") or None,
+        "wallet": (d.get("wallet") if isinstance(d.get("wallet"), str) and B58.match(d.get("wallet")) else None),
     }, "message": "Prepared only. Launching is not live: nothing was signed, sent on-chain or charged."}
 
 # ---------------------------------------------------------------- http
-SPA_ROUTES = re.compile(r"^/(coins|coin/[A-Za-z0-9_-]{1,64}|launch|how-it-works)?/?$")
+SPA_ROUTES = re.compile(r"^/(coins|coin/(?:[1-9A-HJ-NP-Za-km-z]{43,44}|demo-[a-z0-9-]{1,30})|launch|how-it-works)?/?$")
+
+def clamp_int(v, default, lo, hi):
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, n))
+
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+       "font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self'; "
+       "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
 
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -404,6 +447,15 @@ class H(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *a):
         if os.environ.get("LOG_REQUESTS"): super().log_message(fmt, *a)
+
+    def end_headers(self):
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        super().end_headers()
 
     def send_json(self, code, obj, cache="no-store"):
         body = json.dumps(obj, separators=(",", ":")).encode()
@@ -417,18 +469,23 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_file(self, path, cache):
+    def send_file(self, path, cache, status=200):
         ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
         if path.endswith(".js"): ctype = "text/javascript"
+        if path.endswith(".ico"): ctype = "image/x-icon"
         with open(path, "rb") as f: body = f.read()
+        if path.endswith(".html"):
+            host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "localhost").split(",")[0].strip()
+            host = re.sub(r"[^A-Za-z0-9.:-]", "", host)
+            proto = "http" if host.startswith(("localhost", "127.")) else "https"
+            body = body.replace(b"%BRAND%", BRAND.encode()).replace(b"%ORIGIN%", (proto + "://" + host).encode())
         gz = ctype.startswith(("text/", "image/svg", "application/json")) and "gzip" in (self.headers.get("Accept-Encoding") or "")
         if gz: body = gzip.compress(body, 6)
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""))
         self.send_header("Cache-Control", cache)
         if gz: self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         if self.command != "HEAD": self.wfile.write(body)
 
@@ -447,13 +504,13 @@ class H(BaseHTTPRequestHandler):
             fp = os.path.normpath(os.path.join(PUBLIC, path.lstrip("/")))
             if fp.startswith(PUBLIC + os.sep) and os.path.isfile(fp):
                 return self.send_file(fp, "no-cache")
-            if "." not in path.rsplit("/", 1)[-1]:
-                return self.send_file(os.path.join(PUBLIC, "index.html"), "no-cache")
+            if "text/html" in (self.headers.get("Accept") or ""):
+                return self.send_file(os.path.join(PUBLIC, "index.html"), "no-cache", 404)
             return self.send_json(404, {"error": "not_found"})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as e:
-            try: self.send_json(500, {"error": "server_error", "detail": str(e)[:200]})
+            try: self.send_json(500, {"error": "server_error"})
             except Exception: pass
 
     def api(self, path, q):
@@ -464,12 +521,12 @@ class H(BaseHTTPRequestHandler):
             items = snap["items"]
             if q.get("mint"): items = [x for x in items if x["mint"] == q["mint"]]
             if q.get("chain"): items = [x for x in items if x["chain"] == q["chain"]]
-            snap["items"] = items[: int(q.get("take", "120"))]
+            snap["items"] = items[: clamp_int(q.get("take"), 120, 1, 200)]
             snap["live"] = snap["ok_at"] is not None and time.time() - snap["ok_at"] < 300
             snap["source"] = "pump.fun"
             return self.send_json(200, snap)
         if path == "/api/events":
-            return self.events(int(q.get("v", "-1")))
+            return self.events(clamp_int(q.get("v"), -1, -1, 10**9))
         m = re.match(r"^/api/coin/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
         if m:
             info = coin_info(m.group(1))
@@ -527,15 +584,23 @@ class H(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         if u.path != "/api/launch/prepare":
             return self.send_json(404, {"error": "not_found"})
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if n < 0:
+            self.close_connection = True
+            return self.send_json(400, {"ok": False, "errors": {"form": "Bad request"}})
         if n > 20000:
+            self.close_connection = True
             return self.send_json(413, {"error": "too_large"})
         try:
             d = json.loads(self.rfile.read(n) or b"{}")
-        except ValueError:
+        except (ValueError, UnicodeDecodeError):
             return self.send_json(400, {"ok": False, "errors": {"form": "Bad JSON"}})
-        brand = re.sub(r"[^A-Za-z0-9]", "", str(d.get("brand") or "SHOUT"))[:16] or "SHOUT"
-        code, body = prepare_launch(d, brand)
+        if not isinstance(d, dict):
+            return self.send_json(400, {"ok": False, "errors": {"form": "Expected a JSON object"}})
+        code, body = prepare_launch(d)
         return self.send_json(code, body)
 
 def main():

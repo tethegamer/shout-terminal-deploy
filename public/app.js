@@ -16,6 +16,7 @@ const safeUrl = u => { try { const x = new URL(u); return (x.protocol === 'https
 const IMG_HOSTS = ['pump.fun','mypinata.cloud','ipfs.io','dexscreener.com','uxento.io','defined.fi','dweb.link','nftstorage.link','arweave.net','twimg.com','pinata.cloud','w3s.link','irys.xyz'];
 const imgUrl = u => { const s = safeUrl(u); if (!s) return ''; try { const h = new URL(s).hostname; if (IMG_HOSTS.some(x => h === x || h.endsWith('.' + x))) return '/api/img?u=' + encodeURIComponent(s); } catch {} return s; };
 const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const COIN_MINT = /^[1-9A-HJ-NP-Za-km-z]{43,44}$/;
 const short = (a, n = 4) => a ? a.slice(0, n) + '…' + a.slice(-n) : '';
 function compact(n, d = 2) {
   if (n == null || !isFinite(n)) return '—';
@@ -55,19 +56,24 @@ function ago(t, now = Date.now()) {
 }
 function hash(s) { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const HUES = ['#0f9d6b','#2563eb','#d97706','#db2777','#7c3aed','#0891b2','#dc2626','#65a30d','#ea580c','#4f46e5'];
+const HUES = ['#0b7a54','#2563eb','#b45309','#be185d','#7c3aed','#0e7490','#dc2626','#4d7c0f','#c2410c','#4f46e5'];
 const colorFor = s => HUES[hash(s) % HUES.length];
 function monoTile(label, cls = 'mono-tile', extra = '') { return '<div class="' + cls + '" style="background:' + colorFor(label) + '"' + extra + '>' + esc(String(label).replace(/^\$/, '').slice(0, 2).toUpperCase()) + '</div>'; }
 function imgOr(url, label, cls) {
   const u = imgUrl(url); const tile = monoTile(label || '?', cls + ' mono-tile');
   if (!u) return tile;
-  return '<span class="imgor ' + cls + '">' + tile + '<img class="' + cls + '" src="' + esc(u) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()"></span>';
+  return '<span class="imgor ' + cls + '">' + tile + '<img class="' + cls + '" src="' + esc(u) + '" alt="" loading="lazy" referrerpolicy="no-referrer"></span>';
 }
 function avatar(name, url) {
   const u = imgUrl(url);
   const fall = esc(String(name || '?').slice(0, 1).toUpperCase());
-  return '<div class="av" style="background:' + colorFor(name) + '">' + (u ? '<img src="' + esc(u) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : '') + fall + '</div>';
+  return '<div class="av" style="background:' + colorFor(name) + '">' + (u ? '<img src="' + esc(u) + '" alt="" loading="lazy" referrerpolicy="no-referrer" >' : '') + fall + '</div>';
 }
+document.addEventListener('error', e => { const t = e.target; if (t && t.tagName === 'IMG' && t.closest && t.closest('.imgor,.av')) t.remove(); }, true);
+const fmtSize = b => b < 1024 ? b + ' B' : (b / 1024).toFixed(b < 10240 ? 1 : 0) + ' KB';
+const isPumpCoin = c => /pump$/.test(c.mint || '') || c.dex === 'pumpfun' || c.dex === 'pumpswap';
+const venueUrl = c => isPumpCoin(c) ? 'https://pump.fun/coin/' + c.mint : 'https://dexscreener.com/solana/' + c.mint;
+const venueName = c => isPumpCoin(c) ? 'pump.fun' : 'DexScreener';
 function toast(msg, err) { const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg; $('#toasts').appendChild(t); setTimeout(() => t.remove(), 2400); }
 async function copy(text, label = 'Copied') {
   try { await navigator.clipboard.writeText(text); toast(label); }
@@ -347,14 +353,14 @@ class Chart {
     for (let i = 0; i <= ticks; i++) {
       const v = lo + (hi - lo) * i / ticks; const yy = Math.round(y(v)) + 0.5;
       g.strokeStyle = '#f1efe8'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, yy); g.lineTo(pw, yy); g.stroke();
-      g.fillStyle = '#8b8a83'; g.fillText(this.fmt(v), pw + 8, yy);
+      g.fillStyle = '#66655e'; g.fillText(this.fmt(v), pw + 8, yy);
     }
     // time axis
     g.textBaseline = 'alphabetic'; g.textAlign = 'center';
     const every = Math.max(1, Math.round(90 / cw));
     for (let i = 0; i < vis.length; i += every) {
       const xx = x(i); if (xx < 24 || xx > pw - 24) continue;
-      g.fillStyle = '#a3a29b'; g.fillText(this.tlabel(vis[i][0]), xx, H - 6);
+      g.fillStyle = '#66655e'; g.fillText(this.tlabel(vis[i][0]), xx, H - 6);
       g.strokeStyle = '#f5f4ef'; g.beginPath(); g.moveTo(Math.round(xx) + .5, TOP); g.lineTo(Math.round(xx) + .5, TOP + ph); g.stroke();
     }
     g.textAlign = 'left';
@@ -383,7 +389,7 @@ class Chart {
     }
     const chg = cur[1] ? (cur[4] - cur[1]) / cur[1] * 100 : 0;
     this.legend.innerHTML = (W < 420 ? '' : '<span>' + esc(new Date(cur[0] * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: this.tf === '1s' ? '2-digit' : undefined, hour12: false })) + '</span>') +
-      '<span>O <b>' + this.fmt(cur[1] * m) + '</b></span><span>H <b>' + this.fmt(cur[2] * m) + '</b></span><span>L <b>' + this.fmt(cur[3] * m) + '</b></span><span>C <b style="color:' + (chg >= 0 ? '#08a05c' : '#e0383e') + '">' + this.fmt(cur[4] * m) + '</b></span>' + (W < 420 ? '' : '<span>V <b>' + usd(cur[5]) + '</b></span>');
+      '<span>O <b>' + this.fmt(cur[1] * m) + '</b></span><span>H <b>' + this.fmt(cur[2] * m) + '</b></span><span>L <b>' + this.fmt(cur[3] * m) + '</b></span><span>C <b style="color:' + (chg >= 0 ? '#047a45' : '#e0383e') + '">' + this.fmt(cur[4] * m) + '</b></span>' + (W < 420 ? '' : '<span>V <b>' + usd(cur[5]) + '</b></span>');
   }
   tag(g, pw, yy, text, col, AX) { g.fillStyle = col; const w = AX - 4; g.beginPath(); g.roundRect ? g.roundRect(pw + 2, yy - 9, w, 18, 4) : g.rect(pw + 2, yy - 9, w, 18); g.fill(); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(text, pw + 6, yy); g.textBaseline = 'alphabetic'; }
   fmt(v) { return this.mult === 1 ? fmtPrice(v) : usd(v); }
@@ -402,7 +408,7 @@ function thesisHtml(t) {
 }
 function coinMini(x) {
   const img = imgUrl(x.image);
-  const inner = '<span class="imgor mt-wrap"><span class="mt" style="background:' + colorFor(x.symbol) + '">' + esc((x.symbol || '?').slice(0, 1)) + '</span>' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : '') + '</span>' + '$' + esc((x.symbol || '').slice(0, 14));
+  const inner = '<span class="imgor mt-wrap"><span class="mt" style="background:' + colorFor(x.symbol) + '">' + esc((x.symbol || '?').slice(0, 1)) + '</span>' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>' + '$' + esc((x.symbol || '').slice(0, 14));
   if (x.chain === 'solana' && B58.test(x.mint)) return '<a class="coin-mini" href="/coin/' + esc(x.mint) + '" data-link>' + inner + '</a>';
   return '<span class="coin-mini">' + inner + ' <span class="chainb">' + esc(x.chain) + '</span></span>';
 }
@@ -442,7 +448,7 @@ class CoinView {
     this.el = el; this.spec = spec; this.tf = '1m'; this.mode = 'mcap'; this.paused = null; this.muted = true; this.newWhilePaused = 0; this.solOnly = true;
     this.timers = []; this.ticks = [];
     if (spec.demo) { this.c = Demo.coins.get(spec.id); this.feedTab = 'coin'; }
-    else { this.c = { mint: spec.mint, symbol: '', name: '', real: true }; this.feedTab = 'coin'; }
+    else { const li = Live.items.find(x => x.mint === spec.mint); this.c = { mint: spec.mint, symbol: li ? li.symbol : '', name: li ? li.name : '', image: li ? li.image : null, real: true }; this.feedTab = 'coin'; }
     this.render();
   }
   destroy() { this.timers.forEach(t => clearInterval(t)); demoSimStop(); if (this.chart) this.chart.destroy(); Demo.listeners.delete(this.onDemo); Live.listeners.delete(this.onLive); window.removeEventListener('keydown', this.onKey); }
@@ -471,7 +477,8 @@ class CoinView {
     if (real) ca = '<span class="mono">' + esc(short(c.mint, 4)) + '</span><button data-copy="' + esc(c.mint) + '" title="Copy contract address">' + I.copy + '</button>';
     else if (c.root) ca = CA ? '<span class="mono">' + esc(short(CA, 4)) + '</span><button data-copy="' + esc(CA) + '" title="Copy contract address">' + I.copy + '</button>' : '<span class="mono">CA: TBA at launch</span>';
     else ca = '<span>' + esc(c.name) + ' · ' + esc(c.pair) + ' pair</span>';
-    const pf = real ? 'https://pump.fun/coin/' + c.mint : (c.root && CA ? 'https://pump.fun/coin/' + CA : '');
+    const pf = real ? venueUrl(c) : (c.root && CA ? 'https://pump.fun/coin/' + CA : '');
+    const pfName = real ? venueName(c) : 'pump.fun';
     const live = real ? Live.items.filter(x => x.mint === c.mint) : null;
     let prog;
     if (real) {
@@ -484,7 +491,7 @@ class CoinView {
     }
     const calls = real ? (live.length ? live.length : '0') : c.calls.toLocaleString();
     h.innerHTML = '<div class="tok">' + heroArt(c) + '<div style="min-width:0"><h1>' + esc(sym || '…') + '<span class="wave">' + '<i></i>'.repeat(7) + '</span></h1>' +
-      '<div class="sub">' + ca + '</div>' + (pf ? '<a class="pill-link" href="' + esc(pf) + '" target="_blank" rel="noopener">💊 pump.fun ' + I.ext + '</a>' : '<span class="pill-link off" title="Available after launch">💊 pump.fun</span>') + (c.demo ? ' <span class="tag demo">Demo data</span>' : '') + '</div></div>' +
+      '<div class="sub">' + ca + '</div>' + (pf ? '<a class="pill-link" href="' + esc(pf) + '" target="_blank" rel="noopener">' + (pfName === 'pump.fun' ? '💊 ' : '📈 ') + pfName + ' ' + I.ext + '</a>' : '<span class="pill-link off" title="Available after launch">💊 pump.fun</span>') + (c.demo ? ' <span class="tag demo">Demo data</span>' : '') + '</div></div>' +
       '<div class="sep"></div><div class="progress">' + prog + '</div><div class="sep sep2"></div>' +
       '<div class="totals"><div><div class="lab"><span class="ic">📣</span>Callouts</div><strong>' + calls + '</strong><small>' + (real ? 'seen in live feed' : c.wallets + ' wallets') + '</small></div>' +
       '<div><div class="lab"><span class="ic">🎁</span>Distributed</div><strong>' + (real ? '—' : compact(c.distributed)) + '</strong><small>' + (real ? 'n/a' : '40% of fees') + '</small></div>' +
@@ -493,13 +500,13 @@ class CoinView {
   // ---- chart
   renderChartShell() {
     const c = this.c, card = $('#chartCard', this.el);
-    const buyUrl = !c.demo ? 'https://pump.fun/coin/' + c.mint : (c.root && CA ? 'https://pump.fun/coin/' + CA : '');
-    card.innerHTML = '<div class="chart-head"><div><div class="k">Market cap</div><div class="v" id="hMc">—</div></div><div><div class="k">Price</div><div class="v md mono" id="hPx">—</div></div><div><div class="k">24h volume</div><div class="v md" id="hVol">—</div></div>' +
-      '<div class="buy">' + (buyUrl ? '<a class="btn dark" id="buyBtn" href="' + esc(buyUrl) + '" target="_blank" rel="noopener">' + (c.symbol ? 'Buy $' + esc(c.symbol) : 'Buy on pump.fun') + ' ' + I.ext + '</a>' : '<button class="btn dark" disabled title="Trading opens at launch">Buy $' + esc(c.symbol) + ' · soon</button>') + '</div></div>' +
+    const buyUrl = !c.demo ? venueUrl(c) : (c.root && CA ? 'https://pump.fun/coin/' + CA : '');
+    card.innerHTML = '<div class="chart-head"><div><div class="k">Market cap' + (c.demo ? ' <span class="tag demo">Demo</span>' : '') + '</div><div class="v" id="hMc">—</div></div><div><div class="k">Price' + (c.demo ? ' <span class="tag demo">Demo</span>' : '') + '</div><div class="v md mono" id="hPx">—</div></div><div><div class="k">24h volume' + (c.demo ? ' <span class="tag demo">Demo</span>' : '') + '</div><div class="v md" id="hVol">—</div></div>' +
+      '<div class="buy">' + (buyUrl ? '<a class="btn dark" id="buyBtn" href="' + esc(buyUrl) + '" target="_blank" rel="noopener">' + (c.symbol ? 'Buy $' + esc(c.symbol) : 'Buy on ' + (c.demo ? 'pump.fun' : venueName(c))) + ' ' + I.ext + '</a>' : '<button class="btn dark" disabled title="Trading opens at launch">Buy $' + esc(c.symbol) + ' · soon</button>') + '</div></div>' +
       '<div class="chart-tools"><div class="seg-btns" id="tfBtns">' + Object.keys(TFS).map(t => '<button type="button" data-tf="' + t + '" class="' + (t === this.tf ? 'on' : '') + '">' + t + '</button>').join('') + '</div><span class="spacer"></span>' +
       '<div class="seg-btns sans" id="modeBtns"><button type="button" data-mode="price">Price</button><button type="button" data-mode="mcap" class="on">MCap</button></div><span class="vline"></span>' +
       '<button class="tb" type="button" id="chRefresh" title="Reload chart">' + I.refresh + '</button><button class="tb" type="button" id="chFull" title="Full screen">' + I.full + '</button></div>' +
-      '<div class="chart-wrap" id="chartWrap"></div><div class="chart-foot"><span id="chSrc">' + (c.demo ? 'Simulated candles · demo' : 'GeckoTerminal candles') + '</span><span>scroll to zoom · drag to pan · double-click to reset</span></div>';
+      '<div class="chart-wrap" id="chartWrap"></div><div class="chart-foot"><span id="chSrc">' + (c.demo ? 'Simulated candles · demo' : 'Loading candles…') + '</span><span>scroll to zoom · drag to pan · double-click to reset</span></div>';
     this.chart = new Chart($('#chartWrap', card));
     this.chart.setState('Loading chart…');
     $('#tfBtns', card).addEventListener('click', e => { const b = e.target.closest('[data-tf]'); if (!b) return; this.tf = b.dataset.tf; $$('#tfBtns button', card).forEach(x => x.classList.toggle('on', x === b)); this.loadChart(); });
@@ -539,9 +546,10 @@ class CoinView {
     const c = this.c;
     try {
       const j = await api('coin/' + c.mint);
-      Object.assign(c, { name: j.name, symbol: j.symbol, image: j.image, price: j.price, mcap: j.mcap, supply: j.supply || (/pump$/.test(c.mint) ? 1e9 : null), volume24: j.volume24, change: j.change24, pool: j.pool, dex: j.dex });
+      const li0 = Live.items.find(x => x.mint === c.mint);
+      Object.assign(c, { name: j.name || c.name, symbol: j.symbol || c.symbol, image: j.image || c.image || (li0 && li0.image) || null, price: j.price, mcap: j.mcap, supply: j.supply || (/pump$/.test(c.mint) ? 1e9 : null), volume24: j.volume24, change: j.change24, pool: j.pool, dex: j.dex });
       c.loadErr = null;
-      if (first || !this._shown) { this._shown = true; this.renderHero(); const bb = $('#buyBtn', this.el); if (bb) bb.innerHTML = 'Buy $' + esc(c.symbol || '') + ' ' + I.ext; const tb = $('#feedCard [data-tab=coin]', this.el); if (tb) tb.innerHTML = '$' + esc(c.symbol || 'coin') + ' calls <span class="tag live">live</span>'; document.title = '$' + (c.symbol || '') + ' · ' + NAME; this.loadChart(); if (!c.supply) $('#modeBtns [data-mode=mcap]', this.el).disabled = true; }
+      if (first || !this._shown) { this._shown = true; this.renderHero(); const bb = $('#buyBtn', this.el); if (bb) { bb.innerHTML = 'Buy $' + esc(c.symbol || '') + ' ' + I.ext; bb.href = venueUrl(c); } const tb = $('#feedCard [data-tab=coin]', this.el); if (tb) tb.innerHTML = '$' + esc(c.symbol || 'coin') + ' calls <span class="tag live">live</span>'; document.title = '$' + (c.symbol || '') + ' · ' + NAME; this.loadChart(); if (!c.supply) $('#modeBtns [data-mode=mcap]', this.el).disabled = true; }
       // live ticks for 1s & last-candle updates
       if (c.price) {
         if (false) {}
@@ -555,12 +563,15 @@ class CoinView {
       if (first || !this._shown) {
         this._shown = true;
         c.loadErr = e.status === 404 ? 'DexScreener has no pair for this mint yet.' : 'Market data unavailable (' + e.message + ').';
-        const li = Live.items.find(x => x.mint === c.mint);
+        let li = Live.items.find(x => x.mint === c.mint);
+        if (e.status === 404 && !li) { await new Promise(r => setTimeout(r, 1800)); li = Live.items.find(x => x.mint === c.mint); }
+        if (e.status === 404 && !li && !c.symbol) { this.destroy(); notFound(this.el, 'Coin not found', 'No market or callouts exist for <span class="mono">' + esc(short(c.mint, 6)) + '</span>. Check the mint address.'); return; }
+        document.title = (c.symbol ? '$' + c.symbol : short(c.mint, 4)) + ' · ' + NAME;
         if (li) { c.symbol = c.symbol || li.symbol; c.name = c.name || li.name; c.image = c.image || li.image; c.mcap = li.mcap_now; }
         if (/pump$/.test(c.mint)) c.supply = c.supply || 1e9;
         if (c.mcap && c.supply) c.price = c.mcap / c.supply;
         this.renderHero(); this.updateHead(); this.loadChart();
-        const bb = $('#buyBtn', this.el); if (bb) bb.innerHTML = 'Buy ' + (c.symbol ? '$' + esc(c.symbol) : 'on pump.fun') + ' ' + I.ext;
+        const bb = $('#buyBtn', this.el); if (bb) bb.innerHTML = (c.symbol ? 'Buy $' + esc(c.symbol) : 'Buy on ' + venueName(c)) + ' ' + I.ext;
       } else if (Date.now() - (this.lastOhlcv || 0) > 15000) this.loadChart();
     }
   }
@@ -648,8 +659,8 @@ class CoinView {
     if (!c.demo) { el.innerHTML = head + '<div class="empty"><b>No cycles for this coin</b>Buyback cycles run only for coins launched on ' + esc(NAME) + '. <br><button class="btn mint sm" data-open="launch">Launch a coin</button></div>'; return; }
     const show = this.cycShow || 10;
     const rows = c.cycles.slice().reverse().slice(0, show);
-    el.innerHTML = head + (rows.length ? '<div class="table-scroll"><table class="tbl"><thead><tr><th>Cycle</th><th>Callouts</th><th>Total spent</th><th>Distributed</th><th>Wallets</th><th>Burned</th><th>Time</th><th class="rc">Receipt</th></tr></thead><tbody>' +
-      rows.map((x, i) => '<tr class="' + (flash && i === 0 ? 'flash' : '') + '"><td><b>#' + x.cycle + '</b></td><td class="num">#' + x.from + '–' + x.to + '</td><td class="num">' + x.spent.toFixed(3) + ' SOL</td><td class="num g">' + compact(x.distributed) + ' $' + esc(c.symbol) + '</td><td class="num">' + x.wallets + '</td><td class="num o">' + compact(x.burned) + ' $' + esc(c.symbol) + '</td><td title="' + esc(new Date(x.at).toLocaleString()) + '">' + ago(x.at) + '</td><td class="rc"><span class="tag demo" title="Demo cycles have no on-chain receipt">no tx · demo</span></td></tr>').join('') +
+    el.innerHTML = head + (rows.length ? '<div class="table-scroll"><table class="tbl stack"><thead><tr><th>Cycle</th><th>Callouts</th><th>Total spent</th><th>Distributed</th><th>Wallets</th><th>Burned</th><th>Time</th><th class="rc">Receipt</th></tr></thead><tbody>' +
+      rows.map((x, i) => '<tr class="' + (flash && i === 0 ? 'flash' : '') + '"><td data-l="Cycle"><b>#' + x.cycle + '</b></td><td data-l="Callouts" class="num">#' + x.from + '–' + x.to + '</td><td data-l="Total spent" class="num">' + x.spent.toFixed(3) + ' SOL</td><td data-l="Distributed" class="num g">' + compact(x.distributed) + ' $' + esc(c.symbol) + '</td><td data-l="Wallets" class="num">' + x.wallets + '</td><td data-l="Burned" class="num o">' + compact(x.burned) + ' $' + esc(c.symbol) + '</td><td data-l="Time" title="' + esc(new Date(x.at).toLocaleString()) + '">' + ago(x.at) + '</td><td class="rc" data-l="Receipt"><span class="tag demo" title="Demo cycles have no on-chain receipt">no tx · demo</span></td></tr>').join('') +
       '</tbody></table></div>' + (c.cycles.length > show ? '<div class="more-row"><button class="btn ghost sm" id="cycMore">Show more (' + (c.cycles.length - show) + ')</button></div>' : '')
       : '<div class="empty"><b>No cycles yet</b>The first payout &amp; burn runs at 5 callouts.</div>');
     const m = $('#cycMore', el); if (m) m.addEventListener('click', () => { this.cycShow = show + 15; this.renderCycles(); });
@@ -687,7 +698,7 @@ class CoinsView {
     el.innerHTML = '<div class="page-head"><h1>Coins</h1><span class="count-badge" id="cCount"></span><div class="tools"><label class="search' + (this.q ? ' has' : '') + '" id="sBox">' + I.search + '<input id="sIn" type="search" placeholder="Search name, ticker, mint" autocomplete="off" spellcheck="false" value="' + esc(this.q) + '"><button type="button" class="clr" id="sClr" title="Clear">' + I.close + '</button></label>' +
       '<div class="select"><select id="sSort" aria-label="Sort">' + ['Most calls', 'Newest', 'Most burns'].map(s => '<option' + (s === this.sort ? ' selected' : '') + '>' + s + '</option>').join('') + '</select>' + I.chev + '</div></div></div>' +
       '<div class="sec-title">Launched on ' + esc(NAME) + ' <span class="tag demo">Demo</span><small>No coins have launched yet. These show how launched coins look.</small></div><div class="coin-grid" id="gDemo"></div>' +
-      '<div class="sec-title">Called on pump.fun right now <span class="tag live">Live</span><small>Solana coins from pump.fun’s public callouts</small></div><div class="coin-grid" id="gLive"></div>';
+      '<div class="sec-title">Called on pump.fun right now <span class="tag live">Live</span><small id="liveNote">Solana coins from pump.fun’s public callouts</small></div><div class="coin-grid" id="gLive"></div>';
     const inp = $('#sIn', el); let deb;
     inp.addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(() => { this.q = inp.value; $('#sBox', el).classList.toggle('has', !!this.q); this.sync(); this.draw(); }, 60); });
     $('#sClr', el).addEventListener('click', e => { e.preventDefault(); inp.value = ''; this.q = ''; $('#sBox', el).classList.remove('has'); this.sync(); this.draw(); inp.focus(); });
@@ -707,6 +718,7 @@ class CoinsView {
   drawLive() {
     const g = $('#gLive', this.el); if (!g) return;
     let list = liveCoins().filter(c => this.match(c.name, c.symbol, c.mint));
+    const ln = $('#liveNote', this.el); if (ln) ln.textContent = this.sort === 'Most burns' ? 'These coins aren’t launched on ' + NAME + ', so they have no burns. Sorted by most calls.' : 'Solana coins from pump.fun’s public callouts';
     list.sort((a, b) => this.sort === 'Newest' ? b.last - a.last : (b.calls.length - a.calls.length) || (b.last - a.last));
     if (!Live.loaded) g.innerHTML = Array.from({ length: 3 }, () => '<div class="card coin-card"><div class="skel" style="height:40px;width:60%"></div><div class="skel" style="height:24px;width:40%"></div><div class="skel" style="height:60px"></div></div>').join('');
     else if (list.length) g.innerHTML = list.slice(0, 60).map(liveCard).join('');
@@ -720,19 +732,20 @@ class CoinsView {
 
 // ------------------------------------------------------------------ modals
 let modalClose = null;
-function openModal(title, body, onMount, { onClose } = {}) {
+function openModal(title, body, onMount, { path } = {}) {
   closeModal(true);
+  if (path && location.pathname !== path) history.pushState({ modal: true }, '', path);
   const root = $('#modalRoot'); const prevFocus = document.activeElement;
   root.innerHTML = '<div class="modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="modal-h"><h2>' + title + '</h2><button class="close" type="button" aria-label="Close">' + I.close + '</button></div><div class="modal-b">' + body + '</div></div></div>';
   const bg = root.firstChild; document.body.style.overflow = 'hidden';
-  const close = () => { root.innerHTML = ''; document.body.style.overflow = ''; window.removeEventListener('keydown', key); modalClose = null; if (onClose) onClose(); if (prevFocus && prevFocus.focus) prevFocus.focus(); };
+  const close = silent => { root.innerHTML = ''; document.body.style.overflow = ''; window.removeEventListener('keydown', key); modalClose = null; if (prevFocus && prevFocus.focus && silent !== true) prevFocus.focus(); if (silent !== true && path && location.pathname === path) { if (history.state && history.state.modal) history.back(); else history.replaceState(null, '', '/'); } };
   const key = e => { if (e.key === 'Escape') close(); };
   bg.addEventListener('mousedown', e => { if (e.target === bg) close(); });
-  $('.close', bg).addEventListener('click', close);
+  $('.close', bg).addEventListener('click', () => close());
   window.addEventListener('keydown', key);
   modalClose = close; if (onMount) onMount(bg); setTimeout(() => { const f = bg.querySelector('input,button.close'); f && f.focus(); }, 30);
 }
-function closeModal(silent) { if (modalClose) modalClose(); }
+function closeModal(silent) { if (modalClose) modalClose(silent === true); }
 function howModal() {
   openModal('How ' + esc(NAME) + ' works', '<p>Every five Pump.fun callouts for the same coin queue two buybacks. One rewards callers. The other burns tokens.</p>' +
     '<div class="flow"><div class="dots"><i></i><i></i><i></i><i></i><i></i></div><span class="arr">→</span><div class="out"><span>🎁 Buyback → callers</span><span>🔥 Buyback → burn</span></div></div>' +
@@ -744,46 +757,48 @@ function howModal() {
     '<li><span class="n">5</span><div><b>Everything pairs with ' + esc(TICK) + '</b><span>Every coin launched here pairs with ' + esc(TICK) + ' and follows the same five-callout cycle.</span></div></li></ol>' +
     '<div><b style="font-size:13px">Creator fee split</b><div class="split"><i></i><i></i><i></i></div><div class="split-lab"><span>40% caller rewards</span><span>40% burn</span><span>20% platform</span></div></div>' +
     '<div class="notice"><b>Preview:</b> ' + esc(TICK) + ' hasn’t launched, so terminal stats, cycles and demo coins on this site are simulated. The pump.fun callout feed is real.</div>',
-    null, { onClose: routeModalClosed });
+    null, { path: '/how-it-works' });
 }
 function launchModal() {
   const body = '<div class="notice" style="margin:0 0 14px"><b>Launching isn’t live yet.</b> This form checks and prepares your coin. Nothing is signed, sent on-chain or charged.</div>' +
     '<form id="lf" novalidate>' +
     '<div class="field" data-f="image"><label>Image <small>PNG, JPEG or WebP · up to 2 MiB</small></label><div class="drop" id="drop" tabindex="0" role="button" aria-label="Upload image"><div class="pv" id="pv">' + I.upload + '</div><div><b id="dropT">Drop an image or click to upload</b><span id="dropS">Square images look best</span></div></div><input type="file" id="fImg" accept="image/png,image/jpeg,image/webp" hidden><div class="err"></div></div>' +
-    '<div class="row2"><div class="field" data-f="name"><label for="fName">Name <small id="nameC">0/32 bytes</small></label><input id="fName" maxlength="64" placeholder="Shout Dog" autocomplete="off"><div class="err"></div></div>' +
+    '<div class="row2"><div class="field" data-f="name"><label for="fName">Name <small id="nameC">0/32 bytes</small></label><input id="fName" placeholder="Shout Dog" autocomplete="off"><div class="err"></div></div>' +
     '<div class="field" data-f="ticker"><label for="fTick">Ticker <small id="tickC">0/10</small></label><div class="prefix"><i>$</i><input id="fTick" maxlength="11" placeholder="SDOG" autocomplete="off" style="text-transform:uppercase"></div><div class="err"></div></div></div>' +
-    '<div class="field" data-f="description"><label for="fDesc">Description <small id="descC">0/500</small></label><textarea id="fDesc" maxlength="500" placeholder="What is this coin about?"></textarea><div class="err"></div></div>' +
+    '<div class="field" data-f="description"><label for="fDesc">Description <small id="descC">0/500</small></label><textarea id="fDesc" placeholder="What is this coin about?"></textarea><div class="err"></div></div>' +
     '<div class="row2"><div class="field" data-f="x"><label for="fX">X profile <small>optional</small></label><input id="fX" placeholder="https://x.com/handle" autocomplete="off"><div class="err"></div></div>' +
     '<div class="field" data-f="devBuy"><label for="fDev">Dev buy <small>optional</small></label><div class="suffix"><input id="fDev" inputmode="decimal" placeholder="0.0"><i>SOL</i></div><div class="hint" id="devUsd"></div><div class="err"></div></div></div>' +
-    '<div class="pair-box">🔗 <div>Pairs with <b>' + esc(TICK) + '</b>. Creator fees fund the cycle: every five calls, two wallets buy your coin. One pays eligible callers equally, one burns.</div></div>' +
+    '<div class="pair-box"><span class="lock" aria-hidden="true">🔒</span><div><b>Locked pair: ' + esc(TICK) + '</b><br>Every coin launched here pairs with ' + esc(TICK) + '. This can’t be changed.</div></div>' +
+    '<div class="fee-box"><b>Creator fee split</b><div class="split"><i></i><i></i><i></i></div><div class="split-lab"><span>40% caller rewards</span><span>40% burn</span><span>20% platform</span></div><p>Every five calls, two wallets buy your coin from these fees. One pays eligible callers equally, one burns.</p></div>' +
+    '<div class="fund-box"><b>Fund your creator wallet</b><p>When launch opens, the creator wallet needs SOL for your dev buy plus roughly 0.02–0.03 SOL for pump.fun and network fees. Keep a little extra for transaction fees. You’ll sign in your own wallet; ' + esc(NAME) + ' never holds your keys.</p><p class="now">Right now launch is not live: nothing is signed, sent on-chain or charged.</p></div>' +
     '<div id="lfWallet" class="hint" style="margin:-4px 0 12px;font-size:12px;color:var(--mute)"></div>' +
     '<button class="btn mint wide" type="submit" id="lfGo">Prepare launch</button><div id="lfOut"></div></form>';
   openModal('Launch a coin', body, bg => {
-    const f = { img: null };
+    const f = { img: null, imgErr: '' };
     const setErr = (k, m) => { const el = bg.querySelector('[data-f="' + k + '"]'); if (!el) return; el.classList.toggle('bad', !!m); el.querySelector('.err').textContent = m || ''; };
     const bytes = s => new TextEncoder().encode(s).length;
     const nm = $('#fName', bg), tk = $('#fTick', bg), ds = $('#fDesc', bg), xx = $('#fX', bg), dv = $('#fDev', bg);
     const wl = $('#lfWallet', bg); wl.innerHTML = Wallet.pk ? 'Creator wallet: <span class="mono">' + esc(short(Wallet.pk, 5)) + '</span>' : 'Tip: connect a wallet to set the creator. Not required to prepare.';
-    nm.addEventListener('input', () => { const b = bytes(nm.value); $('#nameC', bg).textContent = b + '/32 bytes'; $('#nameC', bg).style.color = b > 32 ? 'var(--red)' : ''; setErr('name', b > 32 ? 'Name must be 32 bytes or less.' : ''); });
+    nm.addEventListener('input', () => { let cut = false; while (bytes(nm.value) > 32) { nm.value = Array.from(nm.value).slice(0, -1).join(''); cut = true; } const b = bytes(nm.value); $('#nameC', bg).textContent = b + '/32 bytes'; setErr('name', cut ? 'Names are limited to 32 bytes, so we trimmed it.' : ''); });
     tk.addEventListener('input', () => { const v = tk.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10); if (v !== tk.value) tk.value = v; $('#tickC', bg).textContent = v.length + '/10'; setErr('ticker', ''); });
-    ds.addEventListener('input', () => { $('#descC', bg).textContent = ds.value.length + '/500'; });
+    ds.addEventListener('input', () => { const n = ds.value.length; $('#descC', bg).textContent = n + '/500'; setErr('description', n > 500 ? 'Description must be 500 characters or less.' : ''); });
     let solPx = null; api('sol-price').then(j => { solPx = j.solPrice; upd(); }).catch(() => {});
     const upd = () => { const v = parseFloat(dv.value); $('#devUsd', bg).textContent = v > 0 && solPx ? '≈ $' + (v * solPx).toFixed(2) + ' at $' + solPx.toFixed(2) + '/SOL' : ''; };
     dv.addEventListener('input', () => { dv.value = dv.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'); setErr('devBuy', ''); upd(); });
     xx.addEventListener('input', () => setErr('x', ''));
     const drop = $('#drop', bg), fi = $('#fImg', bg);
     const pick = async file => {
-      if (!file) return; setErr('image', '');
+      if (!file) return; setErr('image', ''); f.imgErr = '';
       const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
       const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4E && head[3] === 0x47;
       const isJpg = head[0] === 0xFF && head[1] === 0xD8 && head[2] === 0xFF;
       const isWebp = String.fromCharCode(...head.slice(0, 4)) === 'RIFF' && String.fromCharCode(...head.slice(8, 12)) === 'WEBP';
       const type = isPng ? 'image/png' : isJpg ? 'image/jpeg' : isWebp ? 'image/webp' : null;
-      if (!type) { f.img = null; setErr('image', 'That file isn’t a PNG, JPEG or WebP image.'); return; }
-      if (file.size > 2 * 1024 * 1024) { f.img = null; setErr('image', 'Image is ' + (file.size / 1048576).toFixed(2) + ' MiB. Max is 2 MiB.'); return; }
+      if (!type) { f.img = null; f.imgErr = 'That file isn’t a PNG, JPEG or WebP image.'; setErr('image', f.imgErr); return; }
+      if (file.size > 2 * 1024 * 1024) { f.img = null; f.imgErr = 'Image is ' + (file.size / 1048576).toFixed(2) + ' MiB. Max is 2 MiB.'; setErr('image', f.imgErr); return; }
       f.img = { type, size: file.size, name: file.name };
       const url = URL.createObjectURL(file); $('#pv', bg).innerHTML = '<img src="' + url + '" alt="">';
-      $('#dropT', bg).textContent = file.name.slice(0, 40); $('#dropS', bg).textContent = (file.size / 1024).toFixed(0) + ' KB · ' + type.split('/')[1].toUpperCase() + ' · click to change';
+      $('#dropT', bg).textContent = file.name.slice(0, 40); $('#dropS', bg).textContent = fmtSize(file.size) + ' · ' + type.split('/')[1].toUpperCase() + ' · click to change';
     };
     drop.addEventListener('click', () => fi.click());
     drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fi.click(); } });
@@ -795,7 +810,8 @@ function launchModal() {
       e.preventDefault();
       const d = { brand: NAME, name: nm.value.trim(), ticker: tk.value.trim(), description: ds.value.trim(), x: xx.value.trim(), devBuy: dv.value.trim(), image: f.img ? { type: f.img.type, size: f.img.size } : null, wallet: Wallet.pk };
       const errs = {};
-      if (!f.img) errs.image = 'Add an image for your coin.';
+      if (!f.img) errs.image = f.imgErr || 'Add an image for your coin.';
+      if (d.description.length > 500) errs.description = 'Description must be 500 characters or less.';
       if (!d.name) errs.name = 'Name is required.'; else if (bytes(d.name) > 32) errs.name = 'Name must be 32 bytes or less.';
       if (!d.ticker) errs.ticker = 'Ticker is required.';
       if (d.x && !/^(?:https?:\/\/)?(?:www\.)?(?:x|twitter)\.com\/[A-Za-z0-9_]{1,15}\/?$|^@?[A-Za-z0-9_]{1,15}$/.test(d.x)) errs.x = 'Use an X profile link like https://x.com/handle.';
@@ -806,7 +822,7 @@ function launchModal() {
       try {
         const j = await api('launch/prepare', { method: 'POST', body: JSON.stringify(d) });
         const p = j.prepared;
-        $('#lfOut', bg).innerHTML = '<div class="result" style="margin-top:14px"><h4>' + I.check + ' Ready, not submitted</h4><div style="font-size:12.5px;color:var(--ink2)">' + esc(j.message) + '</div><dl><dt>Coin</dt><dd>' + esc(p.name) + ' ($' + esc(p.ticker) + ')</dd><dt>Pair</dt><dd>' + esc(p.pairWith) + '</dd><dt>Image</dt><dd>' + esc(p.image.type) + ' · ' + (p.image.size / 1024).toFixed(0) + ' KB</dd>' + (p.x ? '<dt>X</dt><dd>' + esc(p.x) + '</dd>' : '') + '<dt>Dev buy</dt><dd>' + (p.devBuySol ? p.devBuySol + ' SOL' : 'none') + '</dd><dt>Cycle</dt><dd>every 5 calls → 2 buybacks (40% callers · 40% burn)</dd><dt>Creator</dt><dd>' + (p.wallet ? esc(short(p.wallet, 5)) : 'not connected') + '</dd><dt>Status</dt><dd style="color:#8a5a00">Not launched · no SOL spent</dd></dl></div>';
+        $('#lfOut', bg).innerHTML = '<div class="result" style="margin-top:14px"><h4>' + I.check + ' Ready, not submitted</h4><div style="font-size:12.5px;color:var(--ink2)">' + esc(j.message) + '</div><dl><dt>Coin</dt><dd>' + esc(p.name) + ' ($' + esc(p.ticker) + ')</dd><dt>Pair</dt><dd>' + esc(p.pairWith) + '</dd><dt>Image</dt><dd>' + esc(p.image.type) + ' · ' + fmtSize(p.image.size) + '</dd>' + (p.x ? '<dt>X</dt><dd>' + esc(p.x) + '</dd>' : '') + '<dt>Dev buy</dt><dd>' + (p.devBuySol ? p.devBuySol + ' SOL' : 'none') + '</dd><dt>Cycle</dt><dd>every 5 calls → 2 buybacks (40% callers · 40% burn)</dd><dt>Creator</dt><dd>' + (p.wallet ? esc(short(p.wallet, 5)) : 'not connected') + '</dd><dt>Status</dt><dd style="color:#8a5a00">Not launched · no SOL spent</dd></dl></div>';
         go.innerHTML = 'Prepared ' + I.check; setTimeout(() => { go.disabled = false; go.textContent = 'Prepare again'; }, 1200);
         $('#lfOut', bg).scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       } catch (err) {
@@ -815,9 +831,8 @@ function launchModal() {
         go.disabled = false; go.textContent = 'Prepare launch';
       }
     });
-  }, { onClose: routeModalClosed });
+  }, { path: '/launch' });
 }
-function routeModalClosed() { if (location.pathname === '/launch' || location.pathname === '/how-it-works') history.replaceState(null, '', '/'); }
 
 // ------------------------------------------------------------------ wallet
 const Wallet = { pk: null, p: null, name: null };
@@ -830,19 +845,24 @@ function providers() {
   out.push({ id: 'solflare', name: 'Solflare', color: '#fc7227', p: sf, install: 'https://solflare.com/download' });
   return out;
 }
+const bound = new WeakSet();
+function bindProvider(p) {
+  if (!p || bound.has(p) || !p.on) return; bound.add(p);
+  p.on('disconnect', () => { if (Wallet.p === p) { Wallet.pk = null; renderWalletBtn(); } });
+  p.on('accountChanged', pk2 => { if (Wallet.p !== p) return; Wallet.pk = pk2 ? pk2.toString() : null; renderWalletBtn(); });
+}
 async function connectWith(w) {
   try {
     const r = await w.p.connect(); const pk = (r && r.publicKey) || w.p.publicKey;
     Wallet.pk = pk.toString(); Wallet.p = w.p; Wallet.name = w.name;
     try { localStorage.setItem('wallet', w.id); } catch {}
-    w.p.on && w.p.on('disconnect', () => { Wallet.pk = null; renderWalletBtn(); });
-    w.p.on && w.p.on('accountChanged', pk2 => { if (pk2) { Wallet.pk = pk2.toString(); renderWalletBtn(); } else { Wallet.pk = null; renderWalletBtn(); } });
+    bindProvider(w.p);
     closeModal(); renderWalletBtn(); toast(w.name + ' connected');
   } catch (e) { toast(e && e.code === 4001 ? 'Connection cancelled' : 'Couldn’t connect: ' + (e.message || e), 1); }
 }
 function walletModal() {
   const ws = providers(); const here = encodeURIComponent(location.href);
-  const body = '<p>Connect a Solana wallet to set the creator on launches and see your calls.</p><div class="wallet-opts">' + ws.map(w => w.p
+  const body = '<p>Connect a Solana wallet to set the creator when you prepare a launch.</p><div class="wallet-opts">' + ws.map(w => w.p
     ? '<button class="wallet-opt" data-w="' + w.id + '"><span class="wi" style="background:' + w.color + '">' + w.name[0] + '</span><span>' + w.name + '<small>Detected</small></span><span class="st" style="color:var(--green)">Connect →</span></button>'
     : '<a class="wallet-opt" href="' + (isMobile() && w.id === 'phantom' ? 'https://phantom.app/ul/browse/' + here + '?ref=' + encodeURIComponent(location.origin) : isMobile() && w.id === 'solflare' ? 'https://solflare.com/ul/v1/browse/' + here + '?ref=' + encodeURIComponent(location.origin) : w.install) + '" target="_blank" rel="noopener"><span class="wi" style="background:' + w.color + '">' + w.name[0] + '</span><span>' + w.name + '<small>' + (isMobile() ? 'Open this site in the ' + w.name + ' app' : 'Not installed') + '</small></span><span class="st">' + (isMobile() ? 'Open →' : 'Install ↗') + '</span></a>').join('') + '</div>' +
     '<div class="notice">' + esc(NAME) + ' never asks for your seed phrase or private key, and connecting doesn’t move funds.</div>';
@@ -850,8 +870,8 @@ function walletModal() {
 }
 function renderWalletBtn() {
   const b = $('#walletBtn');
-  if (Wallet.pk) { b.classList.add('connected'); b.innerHTML = '<span class="wallet-dot"></span><span class="addr">' + esc(short(Wallet.pk)) + '</span>'; b.title = Wallet.name + ' connected'; }
-  else { b.classList.remove('connected'); b.innerHTML = I.wallet + '<span class="lbl">Connect wallet</span>'; b.title = 'Connect wallet'; }
+  if (Wallet.pk) { b.classList.add('connected'); b.innerHTML = '<span class="wallet-dot"></span><span class="addr">' + esc(short(Wallet.pk)) + '</span>'; b.title = Wallet.name + ' connected'; b.setAttribute('aria-label', 'Wallet ' + Wallet.pk + ' connected'); }
+  else { b.classList.remove('connected'); b.innerHTML = I.wallet + '<span class="lbl">Connect wallet</span>'; b.title = 'Connect wallet'; b.setAttribute('aria-label', 'Connect wallet'); }
 }
 function walletMenu() {
   const ex = $('#walletMenu'); if (ex) { ex.remove(); return; }
@@ -864,13 +884,20 @@ function walletMenu() {
 async function eagerConnect() {
   let saved = null; try { saved = localStorage.getItem('wallet'); } catch {}
   if (!saved) return; const w = providers().find(x => x.id === saved && x.p); if (!w) return;
-  try { const r = await w.p.connect({ onlyIfTrusted: true }); const pk = (r && r.publicKey) || w.p.publicKey; if (pk) { Wallet.pk = pk.toString(); Wallet.p = w.p; Wallet.name = w.name; renderWalletBtn(); } } catch {}
+  try { const r = await w.p.connect({ onlyIfTrusted: true }); const pk = (r && r.publicKey) || w.p.publicKey; if (pk) { Wallet.pk = pk.toString(); Wallet.p = w.p; Wallet.name = w.name; bindProvider(w.p); renderWalletBtn(); } } catch {}
 }
 
 // ------------------------------------------------------------------ router
-let current = null;
+function notFound(app, title, msg) {
+  document.title = (title || 'Page not found') + ' · ' + NAME;
+  app.innerHTML = '<div class="card empty nf"><b>' + esc(title || 'Page not found') + '</b>' + (msg || 'There’s nothing at <span class="mono">' + esc(location.pathname.slice(0, 80)) + '</span>.') + '<br><a class="btn mint sm" href="/" data-link>Back to the terminal</a> <a class="btn ghost sm" href="/coins" data-link>Browse coins</a></div>';
+}
+let current = null, viewKey = null;
+const keyOf = p => { p = p.replace(/\/+$/, '') || '/'; return p === '/launch' || p === '/how-it-works' ? '/' : p; };
+function openForPath(p) { p = p.replace(/\/+$/, '') || '/'; if (p === '/launch') launchModal(); else if (p === '/how-it-works') howModal(); }
 function route() {
   const path = location.pathname.replace(/\/+$/, '') || '/';
+  viewKey = keyOf(path);
   const app = $('#app');
   if (current && current.destroy) current.destroy(); current = null;
   document.body.style.overflow = '';
@@ -881,26 +908,25 @@ function route() {
   else if (m) {
     nav = 'coins'; let id = m[1]; try { id = decodeURIComponent(id); } catch {}
     if (Demo.coins.has(id)) { if (id === rootId) { history.replaceState(null, '', '/'); return route(); } document.title = '$' + Demo.coins.get(id).symbol + ' · ' + NAME; current = new CoinView(app, { demo: true, id }); }
-    else if (B58.test(id)) current = new CoinView(app, { mint: id });
-    else { app.innerHTML = '<div class="card empty" style="margin-top:20px"><b>That doesn’t look like a coin address</b>Check the mint and try again.<br><a class="btn ghost sm" href="/coins" data-link>Browse coins</a></div>'; }
+    else if (COIN_MINT.test(id)) current = new CoinView(app, { mint: id });
+    else notFound(app, 'Not a coin address', 'That doesn’t look like a valid Solana mint address. Check it and try again.');
   }
-  else {
+  else if (path === '/' || path === '/launch' || path === '/how-it-works') {
     document.title = TICK + ' · Pump.fun callout terminal';
     current = new CoinView(app, { demo: true, id: rootId });
-    if (path === '/launch') setTimeout(launchModal, 0);
-    else if (path === '/how-it-works') setTimeout(howModal, 0);
-    else if (path !== '/') { app.insertAdjacentHTML('afterbegin', ''); history.replaceState(null, '', '/'); }
+    if (path !== '/') setTimeout(() => openForPath(path), 0);
   }
+  else { nav = ''; notFound(app); }
   $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === nav));
 }
-function go(href) { const u = new URL(href, location.href); if (u.origin !== location.origin) { location.href = href; return; } if (u.pathname + u.search === location.pathname + location.search) return; closeModal(); history.pushState(null, '', u.pathname + u.search); route(); window.scrollTo(0, 0); }
+function go(href) { const u = new URL(href, location.href); if (u.origin !== location.origin) { location.href = href; return; } const wasModal = !!(modalClose && history.state && history.state.modal); closeModal(true); if (!wasModal && u.pathname + u.search === location.pathname + location.search) return; if (wasModal) history.replaceState(null, '', u.pathname + u.search); else history.pushState(null, '', u.pathname + u.search); route(); window.scrollTo(0, 0); }
 
 // ------------------------------------------------------------------ boot
 function boot() {
   demoInit();
   $$('[data-brand]').forEach(e => e.textContent = NAME);
-  $('#caChip').innerHTML = '<b>' + esc(TICK) + ' CA</b><span class="mono">' + (CA ? esc(short(CA, 4)) : 'TBA') + '</span><button type="button" ' + (CA ? 'data-copy="' + esc(CA) + '"' : 'disabled title="Contract address is published at launch"') + '>Copy</button>';
-  const xl = $('#xLink'); if (XURL) xl.href = XURL; else { xl.classList.add('off'); xl.removeAttribute('href'); xl.title = 'X account coming soon'; }
+  $('#caChip').innerHTML = '<b>' + esc(TICK) + ' CA</b><span class="mono">' + (CA ? esc(short(CA, 4)) : 'TBA') + '</span>' + (CA ? '<button type="button" data-copy="' + esc(CA) + '">Copy</button>' : '<span class="soon" title="Contract address is published at launch">At launch</span>');
+  const xl = $('#xLink'); if (XURL) { xl.href = XURL; xl.setAttribute('aria-label', NAME + ' on X'); } else xl.hidden = true;
   if (!sessionStorage.getItem('pvHide')) {
     $('#previewBar').innerHTML = '<div class="in">🧪 <span><b>Preview.</b> ' + esc(TICK) + ' isn’t launched yet, so terminal stats, chart, cycles and demo coins are simulated. The pump.fun callout feed is live.</span><button class="x" type="button" aria-label="Dismiss">' + I.close + '</button></div>';
     $('#previewBar .x').addEventListener('click', () => { $('#previewBar').innerHTML = ''; try { sessionStorage.setItem('pvHide', 1); } catch {} });
@@ -916,11 +942,10 @@ function boot() {
     const c = e.target.closest('[data-copy]');
     if (c) { e.preventDefault(); copy(c.dataset.copy, 'Contract address copied'); }
   });
-  window.addEventListener('popstate', () => { closeModal(); route(); });
+  window.addEventListener('popstate', () => { closeModal(true); if (keyOf(location.pathname) !== viewKey) route(); else openForPath(location.pathname); });
   liveStart();
   route();
-  window.addEventListener('load', eagerConnect);
-  setTimeout(eagerConnect, 600);
+  if (document.readyState === 'complete') eagerConnect(); else window.addEventListener('load', eagerConnect, { once: true });
 }
 boot();
 })();
