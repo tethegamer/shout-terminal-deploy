@@ -397,6 +397,7 @@ function beep() { try { audioCtx = audioCtx || new (window.AudioContext || windo
 // ------------------------------------------------------------------ shared rows
 function thesisHtml(t) {
   if (!t) return '<span style="color:var(--faint)">No thesis</span>';
+  t = String(t).replace(/@\[([^\]]{1,40})\]\([0-9a-f-]{8,40}\)/gi, '@$1');
   return esc(t).replace(/https?:\/\/[^\s<]+/g, m => { const u = safeUrl(m.replace(/&amp;/g, '&')); if (!u) return m; let host = ''; try { const x = new URL(u); host = x.hostname.replace(/^www\./, '') + (x.pathname.length > 1 ? x.pathname.slice(0, 18) + (x.pathname.length > 18 ? '…' : '') : ''); } catch {} return '<a href="' + esc(u) + '" target="_blank" rel="noopener nofollow">' + esc(host) + '</a>'; });
 }
 function coinMini(x) {
