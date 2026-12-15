@@ -696,12 +696,6 @@ class H(BaseHTTPRequestHandler):
         m = re.match(r"^/api/engine/(holders|quote)/([1-9A-HJ-NP-Za-km-z]{32,44})$", path)
         if m:
             kind, mint = m.group(1), m.group(2)
-            if q.get("dbg") == "1":
-                import hashlib
-                hh = lambda v: hashlib.sha1((v or "").encode()).hexdigest()[:6]
-                return self.send_json(200, {"peer": hh(self.client_address[0]), "cf": hh(self.headers.get("CF-Connecting-IP")),
-                    "xff": [hh(x.strip()) for x in (self.headers.get("X-Forwarded-For") or "").split(",") if x.strip()],
-                    "key": hh(self.client_ip()), "keys": len(_ip_hits), "pid": os.getpid()})
             if not ip_allow(self.client_ip(), kind) or not global_allow(kind):
                 return self.send_json(429, {"error": "rate_limited"})
             if mint != ENGINE.root and mint not in ENGINE.coins:
