@@ -19,6 +19,7 @@ PUBLIC = os.path.join(ROOT, "public")
 PORT = int(os.environ.get("PORT", "8080"))
 CALLOUT_PAGES = ["https://pump.fun/callouts", "https://pump.fun/"]
 POLL_SECONDS = int(os.environ.get("CALLOUT_POLL_SECONDS", "20"))
+FAST_POLL = float(os.environ.get("CALLOUT_FAST_POLL", "4"))
 MAX_CALLOUTS = 400
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 B58 = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
@@ -87,7 +88,9 @@ def normalize(o):
     mint = o.get("coinMint")
     if not cid or not mint or co.get("assetClass") not in (None, "ASSET_CLASS_TOKEN"):
         return None
-    chain = (o.get("chain") or "solana").lower()
+    chain = (o.get("chain") or co.get("chain") or ("evm" if co.get("evmChain") else "solana")).lower()
+    if chain == "solana" and not B58.match(mint):
+        chain = "evm"
     thesis = (co.get("thesis") or "").strip()
     updates = co.get("updates") or []
     return {
@@ -135,44 +138,85 @@ def scrape_callouts(url):
             out[n["id"]] = n
     return list(out.values())
 
-def poll_once():
+FEED_API = "https://frontend-api-v3.pump.fun"
+
+def fetch_feed(path):
+    st, body = http_get(FEED_API + path, timeout=15, headers={"Origin": "https://pump.fun", "Referer": "https://pump.fun/"})
+    if st != 200:
+        raise RuntimeError("pump.fun feed HTTP %s" % st)
+    j = json.loads(body)
+    out = [n for n in (normalize(o) for o in j.get("coins") or [] if isinstance(o, dict)) if n]
+    return out, j.get("nextPageToken")
+
+def merge(found, source_ok, err=None):
+    with FEED.cond:
+        FEED.fetched_at = time.time()
+        changed = False
+        for n in found:
+            if FEED.items.get(n["id"]) != n:
+                FEED.items[n["id"]] = n
+                changed = True
+        if len(FEED.items) > MAX_CALLOUTS:
+            keep = sorted(FEED.items.values(), key=lambda x: x["called_at"] or "", reverse=True)[:MAX_CALLOUTS]
+            FEED.items = {x["id"]: x for x in keep}
+        if source_ok:
+            FEED.ok_at = FEED.fetched_at
+            FEED.error = None
+        else:
+            FEED.error = err
+        if changed:
+            FEED.version += 1
+            FEED.cond.notify_all()
+
+def poll_new(backfill_pages=1):
+    found, tok = [], None
+    for i in range(backfill_pages):
+        q = "/home-feed/new?limit=50" + ("&pageToken=" + urllib.parse.quote(tok) if tok else "")
+        items, tok = fetch_feed(q)
+        found += items
+        if not tok:
+            break
+    merge(found, True)
+
+def poll_ranked():
+    items, _ = fetch_feed("/home-feed?limit=50")
+    merge(items, True)
+
+def poll_scrape():
     found, errors = [], []
     for url in CALLOUT_PAGES:
         try:
             found += scrape_callouts(url)
         except Exception as e:
             errors.append(str(e)[:160])
-    with FEED.cond:
-        FEED.fetched_at = time.time()
-        changed = False
-        for n in found:
-            old = FEED.items.get(n["id"])
-            if old != n:
-                FEED.items[n["id"]] = n
-                changed = True
-        if len(FEED.items) > MAX_CALLOUTS:
-            keep = sorted(FEED.items.values(), key=lambda x: x["called_at"] or "", reverse=True)[:MAX_CALLOUTS]
-            FEED.items = {x["id"]: x for x in keep}
-        if found:
-            FEED.ok_at = FEED.fetched_at
-            FEED.error = None
-        else:
-            FEED.error = "; ".join(errors) or "no callouts found"
-        if changed:
-            FEED.version += 1
-            FEED.cond.notify_all()
+    merge(found, bool(found), "; ".join(errors) or "no callouts found")
 
 _last_demand = [time.time()]
 
 def poller():
+    first = True
+    last_ranked = 0
+    fails = 0
     while True:
-        # stay quiet when nobody has asked for data in 10 minutes
-        if time.time() - _last_demand[0] < 600 or FEED.ok_at is None:
+        active = time.time() - _last_demand[0] < 600 or first
+        if active:
             try:
-                poll_once()
+                poll_new(4 if first else 1)
+                fails = 0
+                if time.time() - last_ranked > 60:
+                    try:
+                        poll_ranked()
+                    except Exception:
+                        pass
+                    last_ranked = time.time()
             except Exception as e:
-                FEED.error = str(e)[:160]
-        time.sleep(POLL_SECONDS)
+                fails += 1
+                try:
+                    poll_scrape()
+                except Exception as e2:
+                    merge([], False, str(e)[:160])
+            first = False
+        time.sleep(POLL_SECONDS if fails else FAST_POLL)
 
 # ---------------------------------------------------------------- market data
 def coin_info(mint):
