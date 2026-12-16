@@ -836,7 +836,8 @@ function howModal() {
     '<li><span class="n">3</span><div><b>Buy &amp; burn</b><span>' + pctS(RULES.buyback_share) + ' of the fees will buy the coin on the market, and every token bought will be burned.</span></div></li>' +
     '<li><span class="n">4</span><div><b>Holders get SOL</b><span>' + pctS(RULES.holder_share) + ' will be paid in SOL, pro-rata to holders at the snapshot. Nobody will get free tokens, so payouts won’t add sell pressure.</span></div></li>' +
     '<li><span class="n">5</span><div><b>Everything pairs with ' + esc(TICK) + '</b><span>Every coin launched here pairs with ' + esc(TICK) + ' and will run the same five-callout cycle.</span></div></li></ol>' +
-    '<div><b style="font-size:13px">Creator fee split per cycle</b>' + splitBar() + '<p class="fine">' + defaultsNote() + '</p></div>' +
+    '<div class="fly-box"><b>Launch flywheel: tokens launched on ' + esc(NAME) + '</b><p>When live, 20% of a launched token’s creator fees will go to buying ' + esc(TICK) + ', and the launcher decides what happens to the other 80%. This is separate from the cycle split below. Others can’t launch yet: the Launch form only prepares a coin. Dry run: no ' + esc(TICK) + ' has been bought.</p></div>' +
+    '<div><b style="font-size:13px">Cycle split: creator fees at every 5th callout</b>' + splitBar() + '<p class="fine">' + defaultsNote() + '</p></div>' +
     '<div class="notice"><b>Status: dry run.</b> Nothing has been bought, burned or paid. That starts only after ' + esc(TICK) + ' launches with funded wallets and live execution is approved. The terminal chart is simulated.</div>',
     null, { path: '/how-it-works' });
 }
@@ -850,7 +851,9 @@ function launchModal() {
     '<div class="row2"><div class="field" data-f="x"><label for="fX">X profile <small>optional</small></label><input id="fX" placeholder="https://x.com/handle" autocomplete="off"><div class="err"></div></div>' +
     '<div class="field" data-f="devBuy"><label for="fDev">Dev buy <small>optional</small></label><div class="suffix"><input id="fDev" inputmode="decimal" placeholder="0.0"><i>SOL</i></div><div class="hint" id="devUsd"></div><div class="err"></div></div></div>' +
     '<div class="pair-box"><span class="lock" aria-hidden="true">🔒</span><div><b>Locked pair: ' + esc(TICK) + '</b><br>Every coin launched here pairs with ' + esc(TICK) + '. This can’t be changed.</div></div>' +
-    '<div class="fee-box"><b>Creator fee split per cycle</b>' + splitBar() + '<p>When live, every 5th callout will use your coin’s creator fees to buy it back and burn everything bought, and to pay holders in SOL. No one will be paid in your token.</p><p class="fine">' + defaultsNote() + '</p></div>' +
+    '<div class="fee-box"><b>Cycle split: creator fees at every 5th callout</b>' + splitBar() + '<p>When live, every 5th callout will use your coin’s creator fees to buy it back and burn everything bought, and to pay holders in SOL. No one will be paid in your token.</p><p class="fine">' + defaultsNote() + '</p></div>' +
+    '<div class="fly-box"><b>Launch flywheel (separate from the cycle split above)</b><div class="split two fly" role="img" aria-label="Flywheel: 20% of creator fees buys ' + esc(TICK) + ', 80% decided by the launcher"><i style="flex:0.2"></i><i style="flex:0.8"></i></div><div class="split-lab"><span style="flex:0.2">20% buys ' + esc(TICK) + '</span><span style="flex:0.8">80% launcher decides</span></div><p>When live, 20% of a launched token’s creator fees will go to buying ' + esc(TICK) + ', and the launcher decides what happens to the other 80%. Right now this is a dry run: no ' + esc(TICK) + ' has been bought.</p></div>' +
+    '<div class="field" data-f="flywheelNote"><label for="fFly">Your plan for the other 80% <small>optional · launcher decides</small></label><textarea id="fFly" maxlength="200" placeholder="Say what you want done with the remaining 80% of your creator fees"></textarea><div class="hint"><span id="flyC">0/200</span> · Saved only with this prepared launch. Nothing is executed.</div><div class="err"></div></div>' +
     '<div class="fund-box"><b>Fund your creator wallet</b><p>When launch opens, the creator wallet needs SOL for your dev buy plus roughly 0.02–0.03 SOL for pump.fun and network fees. Keep a little extra for transaction fees. You’ll sign in your own wallet; ' + esc(NAME) + ' never holds your keys.</p><p class="now">Right now launch is not live: nothing is signed, sent on-chain or charged.</p></div>' +
     '<div id="lfWallet" class="hint" style="margin:-4px 0 12px;font-size:12px;color:var(--mute)"></div>' +
     '<button class="btn mint wide" type="submit" id="lfGo">Prepare launch</button><div id="lfOut"></div></form>';
@@ -859,6 +862,7 @@ function launchModal() {
     const setErr = (k, m) => { const el = bg.querySelector('[data-f="' + k + '"]'); if (!el) return; el.classList.toggle('bad', !!m); el.querySelector('.err').textContent = m || ''; };
     const bytes = s => new TextEncoder().encode(s).length;
     const nm = $('#fName', bg), tk = $('#fTick', bg), ds = $('#fDesc', bg), xx = $('#fX', bg), dv = $('#fDev', bg);
+    const fy = $('#fFly', bg); fy.addEventListener('input', () => { $('#flyC', bg).textContent = fy.value.length + '/200'; setErr('flywheelNote', fy.value.length > 200 ? 'Keep this note to 200 characters or less.' : ''); });
     const wl = $('#lfWallet', bg); wl.innerHTML = Wallet.pk ? 'Creator wallet: <span class="mono">' + esc(short(Wallet.pk, 5)) + '</span>' : 'Tip: connect a wallet to set the creator. Not required to prepare.';
     nm.addEventListener('input', () => { let cut = false; while (bytes(nm.value) > 32) { nm.value = Array.from(nm.value).slice(0, -1).join(''); cut = true; } const b = bytes(nm.value); $('#nameC', bg).textContent = b + '/32 bytes'; setErr('name', cut ? 'Names are limited to 32 bytes, so we trimmed it.' : ''); });
     tk.addEventListener('input', () => { const v = tk.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10); if (v !== tk.value) tk.value = v; $('#tickC', bg).textContent = v.length + '/10'; setErr('ticker', ''); });
@@ -889,7 +893,7 @@ function launchModal() {
     drop.addEventListener('drop', e => pick(e.dataTransfer.files[0]));
     $('#lf', bg).addEventListener('submit', async e => {
       e.preventDefault();
-      const d = { brand: NAME, name: nm.value.trim(), ticker: tk.value.trim(), description: ds.value.trim(), x: xx.value.trim(), devBuy: dv.value.trim(), image: f.img ? { type: f.img.type, size: f.img.size } : null, wallet: Wallet.pk };
+      const d = { brand: NAME, name: nm.value.trim(), ticker: tk.value.trim(), description: ds.value.trim(), x: xx.value.trim(), devBuy: dv.value.trim(), flywheelNote: fy.value.trim(), image: f.img ? { type: f.img.type, size: f.img.size } : null, wallet: Wallet.pk };
       const errs = {};
       if (!f.img) errs.image = f.imgErr || 'Add an image for your coin.';
       if (d.description.length > 500) errs.description = 'Description must be 500 characters or less.';
@@ -897,13 +901,14 @@ function launchModal() {
       if (!d.ticker) errs.ticker = 'Ticker is required.';
       if (d.x && !/^(?:https?:\/\/)?(?:www\.)?(?:x|twitter)\.com\/[A-Za-z0-9_]{1,15}\/?$|^@?[A-Za-z0-9_]{1,15}$/.test(d.x)) errs.x = 'Use an X profile link like https://x.com/handle.';
       if (d.devBuy && !(parseFloat(d.devBuy) >= 0 && parseFloat(d.devBuy) <= 50)) errs.devBuy = 'Dev buy must be between 0 and 50 SOL.';
-      ['image', 'name', 'ticker', 'description', 'x', 'devBuy'].forEach(k => setErr(k, errs[k]));
+      if (d.flywheelNote.length > 200) errs.flywheelNote = 'Keep this note to 200 characters or less.';
+      ['image', 'name', 'ticker', 'description', 'x', 'devBuy', 'flywheelNote'].forEach(k => setErr(k, errs[k]));
       if (Object.keys(errs).length) { const first = bg.querySelector('.field.bad'); first && first.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
       const go = $('#lfGo', bg); go.disabled = true; go.innerHTML = '<span class="spin"></span> Preparing…';
       try {
         const j = await api('launch/prepare', { method: 'POST', body: JSON.stringify(d) });
         const p = j.prepared;
-        $('#lfOut', bg).innerHTML = '<div class="result" style="margin-top:14px"><h4>' + I.check + ' Ready, not submitted</h4><div style="font-size:12.5px;color:var(--ink2)">' + esc(j.message) + '</div><dl><dt>Coin</dt><dd>' + esc(p.name) + ' ($' + esc(p.ticker) + ')</dd><dt>Pair</dt><dd>' + esc(p.pairWith) + '</dd><dt>Image</dt><dd>' + esc(p.image.type) + ' · ' + fmtSize(p.image.size) + '</dd>' + (p.x ? '<dt>X</dt><dd>' + esc(p.x) + '</dd>' : '') + '<dt>Dev buy</dt><dd>' + (p.devBuySol ? p.devBuySol + ' SOL' : 'none') + '</dd><dt>Cycle</dt><dd>every 5th call → ' + pctS(RULES.creator_share) + ' creator · ' + pctS(RULES.buyback_share) + ' buy &amp; burn · ' + pctS(RULES.holder_share) + ' to holders in SOL (dry run)</dd><dt>Creator</dt><dd>' + (p.wallet ? esc(short(p.wallet, 5)) : 'not connected') + '</dd><dt>Status</dt><dd style="color:#8a5a00">Not launched · no SOL spent</dd></dl></div>';
+        $('#lfOut', bg).innerHTML = '<div class="result" style="margin-top:14px"><h4>' + I.check + ' Ready, not submitted</h4><div style="font-size:12.5px;color:var(--ink2)">' + esc(j.message) + '</div><dl><dt>Coin</dt><dd>' + esc(p.name) + ' ($' + esc(p.ticker) + ')</dd><dt>Pair</dt><dd>' + esc(p.pairWith) + '</dd><dt>Image</dt><dd>' + esc(p.image.type) + ' · ' + fmtSize(p.image.size) + '</dd>' + (p.x ? '<dt>X</dt><dd>' + esc(p.x) + '</dd>' : '') + '<dt>Dev buy</dt><dd>' + (p.devBuySol ? p.devBuySol + ' SOL' : 'none') + '</dd><dt>Flywheel</dt><dd>20% of creator fees will buy ' + esc(TICK) + ' · 80% launcher decides (dry run)</dd><dt>Your 80% plan</dt><dd>' + esc((p.flywheel && p.flywheel.launcherNote) || 'Launcher decides (no note)') + '</dd><dt>Cycle</dt><dd>every 5th call → ' + pctS(RULES.creator_share) + ' creator · ' + pctS(RULES.buyback_share) + ' buy &amp; burn · ' + pctS(RULES.holder_share) + ' to holders in SOL (dry run)</dd><dt>Creator</dt><dd>' + (p.wallet ? esc(short(p.wallet, 5)) : 'not connected') + '</dd><dt>Status</dt><dd style="color:#8a5a00">Not launched · no SOL spent</dd></dl></div>';
         go.innerHTML = 'Prepared ' + I.check; setTimeout(() => { go.disabled = false; go.textContent = 'Prepare again'; }, 1200);
         $('#lfOut', bg).scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       } catch (err) {

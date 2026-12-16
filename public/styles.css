@@ -566,3 +566,10 @@ table.mini td{padding:4px 6px;border-top:1px solid var(--line2)}
 .co .msg a{display:inline-block;min-height:24px;line-height:24px;padding:0 2px;margin:0 -2px}
 .eng-down{display:block;margin-top:6px;color:#6b4e12;font-size:12px}
 .store-note{color:var(--ink2)}
+
+/* flywheel */
+.fly-box{border:1px solid #d9e6df;background:#f3faf6;border-radius:12px;padding:12px 14px;margin:0 0 14px;font-size:12.5px;line-height:1.5}
+.fly-box b{display:block;margin-bottom:8px;font-size:13px}
+.fly-box p{margin:8px 0 0;color:var(--ink2)}
+.split.fly i:nth-child(1){background:#007959}.split.fly i:nth-child(2){background:#c9c6ba}
+#fFly{min-height:64px}

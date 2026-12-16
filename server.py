@@ -509,9 +509,14 @@ def prepare_launch(d, brand=None):
             if not math.isfinite(dev_sol) or dev_sol < 0 or dev_sol > 50: errs["devBuy"] = "Dev buy must be between 0 and 50 SOL."
         except (TypeError, ValueError, OverflowError):
             errs["devBuy"] = "Dev buy must be a number."
+    fly_note = sv("flywheelNote").strip()
+    if len(fly_note) > 200: errs["flywheelNote"] = "Keep this note to 200 characters or less."
+    elif fly_note and has_profanity(fly_note): errs["flywheelNote"] = "Please remove slurs or profanity from this note."
     if errs:
         return 400, {"ok": False, "errors": errs}
     return 200, {"ok": True, "live": False, "submitted": False, "prepared": {
+        "flywheel": {"shoutBuyShare": 0.20, "launcherShare": 0.80, "buys": "$" + brand, "launcherNote": mask(fly_note) or None,
+                     "stored": "returned with this prepared launch only; not saved on the server", "mode": eng.mode()},
         "name": name, "ticker": ticker, "description": desc,
         "x": ("https://x.com/" + handle) if handle else None,
         "image": {"type": img.get("type"), "size": img.get("size")},
